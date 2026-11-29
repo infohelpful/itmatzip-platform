@@ -204,14 +204,25 @@ function TextMenuLayer(props: { text: TextOverlay; box: Box; fonts: readonly str
   const layerRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ menuW: 0, menuH: 0, textH: 0 })
-  // Measured after every render so the menu moves with the text and stays inside the frame.
-  useLayoutEffect(() => {
+  const textId = props.text.id
+  const measure = () => {
     const menu = menuRef.current
     if (!menu) return
-    const textEl = document.querySelector<HTMLElement>(`[data-overlay-id="${props.text.id}"] .media-overlay-text-box`)
+    const textEl = document.querySelector<HTMLElement>(`[data-overlay-id="${textId}"] .media-overlay-text-box`)
     const next = { menuW: menu.offsetWidth, menuH: menu.offsetHeight, textH: textEl?.offsetHeight ?? 0 }
     setSize(prev => (prev.menuW === next.menuW && prev.menuH === next.menuH && prev.textH === next.textH ? prev : next))
-  })
+  }
+  const measureRef = useRef(measure)
+  measureRef.current = measure
+  // After every render (text moved, style changed) and whenever the menu itself resizes (a color popover opens).
+  useLayoutEffect(() => { measureRef.current() })
+  useEffect(() => {
+    const menu = menuRef.current
+    if (!menu || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => measureRef.current())
+    observer.observe(menu)
+    return () => observer.disconnect()
+  }, [])
   const W = props.box.width, H = props.box.height
   const { x, y } = props.text.style
   const gap = 10, margin = 8
