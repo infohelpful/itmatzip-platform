@@ -48,6 +48,14 @@ export type TextOverlayStyle = {
   boxStyle: 'classic' | 'capsule'
   x: number
   y: number
+  /** CSS font family; absent = the app's default font. */
+  fontFamily?: string
+  /** Outline color and width (percent-free px at render height 1080 scale: 0..6 like subtitle strokes). */
+  strokeColor?: string
+  strokeWidth?: number
+  /** Bold (weight 800) by default; false = regular 400. */
+  bold?: boolean
+  italic?: boolean
 }
 export type TextOverlay = {
   id: string
@@ -68,6 +76,7 @@ export type MediaEdits = {
 
 export const TEXT_OVERLAY_SIZE_RANGE = { min: 1, max: 30 } as const
 export const TEXT_OVERLAY_MAX_CHARS = 500
+export const TEXT_OVERLAY_STROKE_MAX = 6
 
 export const DEFAULT_TEXT_OVERLAY_STYLE: TextOverlayStyle = {
   sizePct: 5, textColor: '#ffffff', bgColor: '#000000', bgOpacity: 0, boxStyle: 'classic', x: 50, y: 10
@@ -159,12 +168,21 @@ function parseTextOverlays(raw: unknown[], unique: (id: unknown) => id is string
         t.text.length > TEXT_OVERLAY_MAX_CHARS || !anchor(t.start) || !anchor(t.end) || !record(s) ||
         !within(s.sizePct, TEXT_OVERLAY_SIZE_RANGE.min, TEXT_OVERLAY_SIZE_RANGE.max) ||
         !hexColor(s.textColor) || !hexColor(s.bgColor) || !within(s.bgOpacity, 0, 100) ||
-        (s.boxStyle !== 'classic' && s.boxStyle !== 'capsule') || !within(s.x, 0, 100) || !within(s.y, 0, 100)) {
+        (s.boxStyle !== 'classic' && s.boxStyle !== 'capsule') || !within(s.x, 0, 100) || !within(s.y, 0, 100) ||
+        (s.fontFamily !== undefined && (typeof s.fontFamily !== 'string' || !s.fontFamily.trim() || s.fontFamily.length > 100)) ||
+        (s.strokeColor !== undefined && !hexColor(s.strokeColor)) ||
+        (s.strokeWidth !== undefined && !within(s.strokeWidth, 0, TEXT_OVERLAY_STROKE_MAX)) ||
+        (s.bold !== undefined && typeof s.bold !== 'boolean') || (s.italic !== undefined && typeof s.italic !== 'boolean')) {
       throw new Error('텍스트 적용 범위가 올바르지 않습니다.')
     }
     return { id: t.id, text: t.text, start: { ...t.start }, end: { ...t.end },
       style: { sizePct: s.sizePct as number, textColor: s.textColor as string, bgColor: s.bgColor as string,
-        bgOpacity: s.bgOpacity as number, boxStyle: s.boxStyle, x: s.x as number, y: s.y as number } }
+        bgOpacity: s.bgOpacity as number, boxStyle: s.boxStyle, x: s.x as number, y: s.y as number,
+        ...(typeof s.fontFamily === 'string' ? { fontFamily: s.fontFamily.trim() } : {}),
+        ...(typeof s.strokeColor === 'string' ? { strokeColor: s.strokeColor } : {}),
+        ...(typeof s.strokeWidth === 'number' ? { strokeWidth: s.strokeWidth } : {}),
+        ...(typeof s.bold === 'boolean' ? { bold: s.bold } : {}),
+        ...(typeof s.italic === 'boolean' ? { italic: s.italic } : {}) } }
   })
 }
 

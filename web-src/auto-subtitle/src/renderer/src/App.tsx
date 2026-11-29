@@ -959,7 +959,9 @@ export default function App(): ReactElement {
   /** 영상 미리보기와 자막 목록은 50:50으로 고정한다(광고 위치가 움직이지 않도록 조절 불가). */
   const previewWidthPct = 50
   const [busy, setBusy] = useState(false)
-  const [editorTab, setEditorTab] = useState<'home' | 'subtitles' | 'format'>('subtitles')
+  const [editorTab, setEditorTab] = useState<'home' | 'subtitles' | 'format' | 'insert'>('subtitles')
+  /** Text overlay selected on the preview (its floating edit menu is open). */
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null)
   const [selectedSubtitleRows, setSelectedSubtitleRows] = useState<Set<number>>(() => new Set())
   const [videoPath, setVideoPath] = useState<string | null>(null)
   const [preparedSource, setPreparedSource] = useState<{ path: string; media: PreparedMedia } | null>(null)
@@ -5658,6 +5660,7 @@ export default function App(): ReactElement {
     runMediaChange(prev => ({ ...prev, texts: (prev.texts ?? []).map(t => (t.id === id ? { ...t, style: { ...t.style, ...patch } } : t)) }))
   }, [runMediaChange])
   const removeText = useCallback((id: string) => {
+    setSelectedTextId(cur => (cur === id ? null : cur))
     runMediaChange(prev => ({ ...prev, texts: (prev.texts ?? []).filter(t => t.id !== id) }))
   }, [runMediaChange])
   /** New file for a clip or overlay; its range, length and settings stay (a video's range is clamped to the new file). */
@@ -8129,7 +8132,7 @@ export default function App(): ReactElement {
           <h1 className="app-title">AutoSubtitle</h1>
           <SiteTopbarLinks />
           <nav className="editor-tabs" aria-label="자막 도구">
-            {([['subtitles','자막 추출·수정'],['format','자막 디자인']] as const).map(([tab,label]) =>
+            {([['subtitles','자막 추출·수정'],['format','자막 디자인'],['insert','삽입']] as const).map(([tab,label]) =>
               <button key={tab} type="button" aria-pressed={editorTab === tab} onClick={() => setEditorTab(tab)}>{label}</button>)}
           </nav>
           <div className="app-topbar-actions">
@@ -8258,6 +8261,30 @@ export default function App(): ReactElement {
                 setSubtitleBoxStyle('capsule')
               }}
             />}
+            {editorTab === 'insert' && <div className="editor-tool-group editor-insert-tools" role="group" aria-label="삽입">
+              <button type="button" disabled={subtitles.length === 0 || !(mediaSourceDurationSec > 0)}
+                title="체크한 줄(여러 줄이면 첫 줄~마지막 줄)에 텍스트를 올립니다. 체크가 없으면 지금 줄에 올립니다."
+                onClick={() => {
+                  const checked = [...selectedSubtitleRows].sort((a, b) => a - b)
+                  addTextOverlay(checked[0] ?? activeSubtitleIndexRef.current ?? 0)
+                }}>텍스트</button>
+              <button type="button" disabled={subtitles.length === 0 || !(mediaSourceDurationSec > 0)}
+                title="이미지를 고른 뒤, 체크한 줄(없으면 지금 줄) 뒤에 넣습니다."
+                onClick={() => {
+                  const checked = [...selectedSubtitleRows].sort((a, b) => a - b)
+                  void addMediaClip(checked[checked.length - 1] ?? activeSubtitleIndexRef.current ?? 0, 'image', 'after')
+                }}>이미지</button>
+              <button type="button" disabled={subtitles.length === 0 || !(mediaSourceDurationSec > 0)}
+                title="영상을 고른 뒤, 체크한 줄(없으면 지금 줄) 뒤에 넣습니다. 영상 소리는 음량 설정을 따릅니다."
+                onClick={() => {
+                  const checked = [...selectedSubtitleRows].sort((a, b) => a - b)
+                  void addMediaClip(checked[checked.length - 1] ?? activeSubtitleIndexRef.current ?? 0, 'video', 'after')
+                }}>영상</button>
+            </div>}
+            {editorTab === 'insert' && <div className="editor-tool-group editor-insert-hint">
+              {selectedTextId ? '프리뷰의 텍스트 메뉴에서 글꼴·크기·색·테두리·배경을 바꿀 수 있습니다.'
+                : '텍스트를 추가한 뒤 프리뷰에서 텍스트를 클릭하면 편집 메뉴가 나옵니다.'}
+            </div>}
             {/* Web build: export sits at the right end of the editor toolbar (where the toolbar ad used to be). */}
             {editorTab === 'subtitles' && <div className="editor-subtitle-tools editor-subtitle-tools--solo editor-project-tools" role="group" aria-label="프로젝트">
               <div className="editor-tool-group">
@@ -8438,6 +8465,9 @@ export default function App(): ReactElement {
                     </video>
                     {mediaEdits.assets.length > 0 || previewTexts.length > 0 ? <MediaPreviewLayer assets={mediaEdits.assets} readyAssets={readyMediaAssets}
                       overlays={previewOverlays} texts={previewTexts} session={insertSession} volume={previewVolume} box={videoContentBox}
+                      selectedText={(selectedTextId && mediaEdits.texts?.find(t => t.id === selectedTextId)) || null}
+                      onSelectText={id => { setSelectedTextId(id); if (id) setEditorTab('insert') }}
+                      fonts={availableFonts} onTextStyle={updateTextStyle} onTextRemove={removeText}
                       registerOverlayUpdate={registerMediaOverlayUpdate} onInsertTime={onInsertTime}
                       onInsertEnd={finishInsertSession} /> : null}
                     <div className="preview-frame-label" aria-hidden="true">{videoNaturalSize.width} × {videoNaturalSize.height}</div>

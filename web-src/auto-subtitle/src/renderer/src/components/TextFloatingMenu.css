@@ -1,0 +1,39 @@
+/* ---- floating text menu over the preview (under the selected text) ---- */
+.text-menu-layer { position: absolute; z-index: 3; pointer-events: none; overflow: visible; }
+.text-menu-anchor { position: absolute; transform: translate(-50%, 10px); pointer-events: none; }
+.text-float-menu {
+  pointer-events: auto; display: flex; flex-direction: column; gap: 6px; position: relative;
+  padding: 8px; border-radius: 10px; background: #1f2526; border: 1px solid #3a4447;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45); color: #e6eeef; font-size: 12px; white-space: nowrap;
+}
+.text-float-row { display: flex; align-items: center; gap: 4px; }
+.text-float-btn {
+  min-width: 30px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent;
+  color: #e6eeef; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.text-float-btn:hover { background: #2c3538; }
+.text-float-btn[aria-pressed='true'] { background: #10aecf33; color: #8fe0ff; }
+.text-float-font, .text-float-size {
+  height: 28px; border: 1px solid #3d4547; border-radius: 6px; background: #151a1b; color: #e6eeef; font: inherit;
+}
+.text-float-font { width: 150px; padding: 0 6px; }
+.text-float-size { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; }
+.text-float-size input { width: 52px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; }
+.text-float-glyph { font-weight: 800; font-size: 15px; border-bottom: 3px solid #fff; line-height: 1; padding: 0 2px; }
+.text-float-glyph--outline { color: transparent; -webkit-text-stroke: 1px #e6eeef; border-bottom-color: #e6eeef; }
+.text-float-bg { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #5d6b6e; display: inline-block; }
+.text-float-shape { font-size: 15px; }
+.text-float-sep { width: 1px; height: 20px; background: #3d4547; margin: 0 4px; }
+.text-float-delete { height: 28px; padding: 0 10px; border: 1px solid #5a2f2f; border-radius: 6px; background: #2a1a1a; color: #ffb4b4; font: inherit; cursor: pointer; }
+.text-float-popover {
+  position: absolute; left: 8px; bottom: calc(100% + 6px); padding: 10px; border-radius: 10px;
+  background: #1f2526; border: 1px solid #3a4447; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); min-width: 230px; z-index: 4;
+}
+.text-float-swatches { display: grid; grid-template-columns: repeat(6, 26px); gap: 6px; align-items: center; }
+.text-float-swatches button { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #50606a; cursor: pointer; padding: 0; }
+.text-float-swatches button[aria-pressed='true'] { outline: 2px solid #8fe0ff; outline-offset: 1px; }
+.text-float-custom { width: 26px; height: 26px; border-radius: 6px; border: 1px dashed #6b7b80; display: inline-flex; align-items: center; justify-content: center; position: relative; cursor: pointer; color: #9fb0b4; }
+.text-float-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.text-float-field { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d6d9; }
+.text-float-field input[type='range'] { flex: 1; accent-color: #10aecf; }
+.text-float-field span { min-width: 34px; text-align: right; color: #9fb0b4; font-variant-numeric: tabular-nums; }

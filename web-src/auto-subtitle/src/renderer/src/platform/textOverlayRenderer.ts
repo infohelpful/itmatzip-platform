@@ -12,8 +12,11 @@ export async function renderTextOverlayPng(item: CompositionText, width: number,
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('텍스트 이미지를 그릴 수 없습니다.')
   const box = textBoxPixels(item.style, width, height)
-  const family = getComputedStyle(document.body).fontFamily || 'sans-serif'
-  ctx.font = `${TEXT_BOX.weight} ${box.fontPx}px ${family}`
+  const family = item.style.fontFamily
+    ? `"${item.style.fontFamily}", ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`
+    : getComputedStyle(document.body).fontFamily || 'sans-serif'
+  const weight = item.style.bold === false ? 400 : TEXT_BOX.weight
+  ctx.font = `${item.style.italic ? 'italic ' : ''}${weight} ${box.fontPx}px ${family}`
   const lines = wrapTextLines(item.text, box.maxWidthPx - 2 * box.padX, s => ctx.measureText(s).width)
   const contentW = Math.max(...lines.map(l => ctx.measureText(l).width))
   const boxW = contentW + 2 * box.padX
@@ -32,7 +35,17 @@ export async function renderTextOverlayPng(item: CompositionText, width: number,
   ctx.textBaseline = 'middle'
   ctx.shadowColor = 'rgba(0,0,0,0.6)'
   ctx.shadowBlur = Math.max(1, box.fontPx * 0.12)
-  lines.forEach((line, i) => ctx.fillText(line, box.centerX, top + box.padY + (i + 0.5) * box.lineHeightPx))
+  const stroke = Math.max(0, Math.min(6, item.style.strokeWidth ?? 0)) * (height / 1080)
+  if (stroke > 0) {
+    ctx.strokeStyle = item.style.strokeColor ?? '#000000'
+    ctx.lineWidth = stroke * 2
+    ctx.lineJoin = 'round'
+  }
+  lines.forEach((line, i) => {
+    const y = top + box.padY + (i + 0.5) * box.lineHeightPx
+    if (stroke > 0) ctx.strokeText(line, box.centerX, y)
+    ctx.fillText(line, box.centerX, y)
+  })
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('텍스트 이미지 변환 실패'))), 'image/png'))
 }
 

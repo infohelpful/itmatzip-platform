@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { type InsertionGroup, type MediaAsset, type MediaFit, type TextOverlayStyle } from '../../../shared/mediaComposition'
+import { type InsertionGroup, type MediaAsset, type MediaFit, type TextOverlay, type TextOverlayStyle } from '../../../shared/mediaComposition'
+import { TextFloatingMenu } from './TextFloatingMenu'
 import { useAssetUrl } from '../platform/assetUrl'
 import './mediaClips.css'
 
@@ -20,6 +21,12 @@ type Props = {
   overlays: readonly PreviewOverlay[]
   /** Text overlays in original time; shown with the same visibility rule as image overlays. */
   texts?: readonly PreviewText[]
+  /** Text overlay selected by clicking it on the preview (shows the floating edit menu). */
+  selectedText?: TextOverlay | null
+  onSelectText?: (id: string | null) => void
+  fonts?: readonly string[]
+  onTextStyle?: (id: string, patch: Partial<TextOverlayStyle>) => void
+  onTextRemove?: (id: string) => void
   session: InsertSession | null
   volume: number
   /** The video frame inside the preview stack; overlays and inserted clips cover exactly this box. */
@@ -77,8 +84,13 @@ export function MediaPreviewLayer(props: Props) {
     <div ref={overlayRootRef} className="media-overlay-layer" style={boxStyle(props.box)} aria-hidden="true">
       {overlays.map(o => <OverlayImage key={o.id} id={o.id} asset={assetsById.get(o.assetId)}
         ready={readyAssets.has(o.assetId)} fit={o.fit} />)}
-      {texts.map(t => <OverlayText key={t.id} id={t.id} text={t.text} style={t.style} box={props.box} />)}
+      {texts.map(t => <OverlayText key={t.id} id={t.id} text={t.text} style={t.style} box={props.box}
+        onSelect={props.onSelectText} />)}
     </div>
+    {props.selectedText ? <TextMenuLayer text={props.selectedText} box={props.box} fonts={props.fonts ?? []}
+      onStyle={patch => props.onTextStyle?.(props.selectedText!.id, patch)}
+      onRemove={() => props.onTextRemove?.(props.selectedText!.id)}
+      onClose={() => props.onSelectText?.(null)} /> : null}
     {session ? <InsertPlayer key={session.seq} session={session} assetsById={assetsById} readyAssets={readyAssets}
       volume={props.volume} box={props.box} onTime={props.onInsertTime} onEnd={props.onInsertEnd} /> : null}
   </>
@@ -94,14 +106,21 @@ export function textOverlayCss(style: TextOverlayStyle, box: Box): CSSProperties
   const capsule = style.boxStyle === 'capsule'
   const alpha = Math.max(0, Math.min(1, style.bgOpacity / 100))
   const bg = hexToRgba(style.bgColor, alpha)
+  const scale = (box.height > 0 ? box.height : 1000) / 1080
+  const stroke = Math.max(0, Math.min(6, style.strokeWidth ?? 0)) * scale
+  const strokeColor = style.strokeColor ?? '#000000'
   return {
     position: 'absolute',
     left: `${style.x}%`,
     bottom: `${style.y}%`,
     transform: 'translateX(-50%)',
+    pointerEvents: 'auto',
+    cursor: 'pointer',
     fontSize: `${Math.max(1, (style.sizePct / 100) * (box.height > 0 ? box.height : 1000))}px`,
     lineHeight: 1.3,
-    fontWeight: 800,
+    fontWeight: style.bold === false ? 400 : 800,
+    fontStyle: style.italic ? 'italic' : 'normal',
+    fontFamily: style.fontFamily ? `"${style.fontFamily}", inherit` : undefined,
     color: style.textColor,
     background: bg,
     padding: capsule ? '0.25em 0.9em' : '0.15em 0.4em',
@@ -111,7 +130,9 @@ export function textOverlayCss(style: TextOverlayStyle, box: Box): CSSProperties
     whiteSpace: 'normal',
     overflowWrap: 'break-word',
     textAlign: 'center',
-    textShadow: '0 0 0.12em rgba(0,0,0,0.6)'
+    textShadow: stroke > 0
+      ? [`-${stroke}px 0 ${strokeColor}`, `0 ${stroke}px ${strokeColor}`, `${stroke}px 0 ${strokeColor}`, `0 -${stroke}px ${strokeColor}`, '0 0 0.12em rgba(0,0,0,0.6)'].join(', ')
+      : '0 0 0.12em rgba(0,0,0,0.6)'
   }
 }
 const CAPSULE_MAX_RATIO = 0.8
@@ -121,9 +142,31 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 
-function OverlayText(props: { id: string; text: string; style: TextOverlayStyle; box: Box }) {
+function OverlayText(props: { id: string; text: string; style: TextOverlayStyle; box: Box; onSelect?: (id: string) => void }) {
   return <div className="media-overlay-item media-overlay-text" data-overlay-id={props.id} style={{ visibility: 'hidden' }}>
-    <div style={textOverlayCss(props.style, props.box)}>{props.text}</div>
+    <div className="media-overlay-text-box" style={textOverlayCss(props.style, props.box)}
+      onClick={e => { e.stopPropagation(); props.onSelect?.(props.id) }}
+      onPointerDown={e => e.stopPropagation()}>{props.text}</div>
+  </div>
+}
+
+/** Floating menu under the selected text; closes on a click anywhere outside the text and the menu. */
+function TextMenuLayer(props: { text: TextOverlay; box: Box; fonts: readonly string[]; onStyle: (patch: Partial<TextOverlayStyle>) => void;
+  onRemove: () => void; onClose: () => void }) {
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest('.text-float-menu, .media-overlay-text-box')) return
+      props.onClose()
+    }
+    document.addEventListener('pointerdown', close, true)
+    return () => document.removeEventListener('pointerdown', close, true)
+  }, [props.onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { x, y } = props.text.style
+  return <div className="text-menu-layer" style={boxStyle(props.box)}>
+    <div className="text-menu-anchor" style={{ left: `${x}%`, top: `${100 - y}%` }}>
+      <TextFloatingMenu overlay={props.text} fonts={props.fonts} onStyle={props.onStyle} onRemove={props.onRemove} />
+    </div>
   </div>
 }
 

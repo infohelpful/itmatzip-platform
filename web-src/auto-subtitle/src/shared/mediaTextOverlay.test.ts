@@ -43,6 +43,14 @@ describe('text overlays', () => {
     expect(() => parseMediaEdits(edits([text({ text: '   ' })]))).toThrow()
   })
 
+  it('keeps font, stroke, bold and italic through parse and rejects bad stroke width', () => {
+    const styled = text({ style: { ...DEFAULT_TEXT_OVERLAY_STYLE, fontFamily: 'Pretendard', strokeColor: '#112233',
+      strokeWidth: 2, bold: false, italic: true } })
+    const parsed = parseMediaEdits(JSON.parse(JSON.stringify(edits([styled])))).texts![0]!.style
+    expect(parsed).toMatchObject({ fontFamily: 'Pretendard', strokeColor: '#112233', strokeWidth: 2, bold: false, italic: true })
+    expect(() => parseMediaEdits(edits([text({ style: { ...DEFAULT_TEXT_OVERLAY_STYLE, strokeWidth: 9 } })]))).toThrow()
+  })
+
   it('reads older files without a texts field', () => {
     const old = { version: 1, assets: [], insertions: [], overlays: [] }
     expect(parseMediaEdits(old).texts).toBeUndefined()
