@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { type InsertionGroup, type MediaAsset, type MediaFit, type TextOverlay, type TextOverlayStyle } from '../../../shared/mediaComposition'
 import { TextFloatingMenu } from './TextFloatingMenu'
 import { useAssetUrl } from '../platform/assetUrl'
@@ -43,6 +43,37 @@ const boxStyle = (box: Box): CSSProperties => box.width > 0 && box.height > 0
 
 export function MediaPreviewLayer(props: Props) {
   const { assets, readyAssets, overlays, session, registerOverlayUpdate } = props
+  /** Text being dragged on the preview: its position follows the pointer until release (one undo step). */
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null)
+  const startTextDrag = (id: string, event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    const frame = props.box
+    const target = texts.find(t => t.id === id)
+    if (!target || frame.width <= 0 || frame.height <= 0) return
+    const startX = event.clientX, startY = event.clientY
+    const origin = { x: target.style.x, y: target.style.y }
+    let last = origin
+    let moved = false
+    const clamp = (n: number) => Math.round(Math.max(0, Math.min(100, n)) * 10) / 10
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX, dy = ev.clientY - startY
+      if (!moved && Math.hypot(dx, dy) < 3) return
+      moved = true
+      last = { x: clamp(origin.x + (dx / frame.width) * 100), y: clamp(origin.y - (dy / frame.height) * 100) }
+      setDrag({ id, ...last })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      setDrag(null)
+      if (moved && (last.x !== origin.x || last.y !== origin.y)) props.onTextStyle?.(id, { x: last.x, y: last.y })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
   const texts = props.texts ?? []
   const assetsById = useMemo(() => new Map(assets.map(a => [a.id, a])), [assets])
   const overlayRootRef = useRef<HTMLDivElement>(null)
@@ -85,9 +116,10 @@ export function MediaPreviewLayer(props: Props) {
       {overlays.map(o => <OverlayImage key={o.id} id={o.id} asset={assetsById.get(o.assetId)}
         ready={readyAssets.has(o.assetId)} fit={o.fit} />)}
       {texts.map(t => <OverlayText key={t.id} id={t.id} text={t.text} style={t.style} box={props.box}
-        onSelect={props.onSelectText} />)}
+        pos={drag?.id === t.id ? drag : undefined} onSelect={props.onSelectText} onDragStart={startTextDrag} />)}
     </div>
-    {props.selectedText ? <TextMenuLayer text={props.selectedText} box={props.box} fonts={props.fonts ?? []}
+    {props.selectedText ? <TextMenuLayer box={props.box} fonts={props.fonts ?? []}
+      text={drag?.id === props.selectedText.id ? { ...props.selectedText, style: { ...props.selectedText.style, x: drag.x, y: drag.y } } : props.selectedText}
       onStyle={patch => props.onTextStyle?.(props.selectedText!.id, patch)}
       onRemove={() => props.onTextRemove?.(props.selectedText!.id)}
       onClose={() => props.onSelectText?.(null)} /> : null}
@@ -142,11 +174,13 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 
-function OverlayText(props: { id: string; text: string; style: TextOverlayStyle; box: Box; onSelect?: (id: string) => void }) {
+function OverlayText(props: { id: string; text: string; style: TextOverlayStyle; box: Box; pos?: { x: number; y: number };
+  onSelect?: (id: string) => void; onDragStart: (id: string, event: ReactPointerEvent<HTMLElement>) => void }) {
+  const style = props.pos ? { ...props.style, x: props.pos.x, y: props.pos.y } : props.style
   return <div className="media-overlay-item media-overlay-text" data-overlay-id={props.id} style={{ visibility: 'hidden' }}>
-    <div className="media-overlay-text-box" style={textOverlayCss(props.style, props.box)}
+    <div className="media-overlay-text-box" style={textOverlayCss(style, props.box)}
       onClick={e => { e.stopPropagation(); props.onSelect?.(props.id) }}
-      onPointerDown={e => e.stopPropagation()}>{props.text}</div>
+      onPointerDown={e => props.onDragStart(props.id, e)}>{props.text}</div>
   </div>
 }
 
