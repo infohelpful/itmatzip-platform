@@ -1,6 +1,6 @@
 /* ---- floating text menu over the preview (under the selected text) ---- */
 .text-menu-layer { position: absolute; z-index: 3; pointer-events: none; overflow: visible; }
-.text-menu-anchor { position: absolute; transform: translate(-50%, 10px); pointer-events: none; }
+.text-menu-anchor { position: absolute; pointer-events: none; }
 .text-float-menu {
   pointer-events: auto; display: flex; flex-direction: column; gap: 6px; position: relative;
   padding: 8px; border-radius: 10px; background: #1f2526; border: 1px solid #3a4447;

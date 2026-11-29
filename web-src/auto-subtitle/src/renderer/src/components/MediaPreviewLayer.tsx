@@ -55,12 +55,17 @@ export function MediaPreviewLayer(props: Props) {
     const origin = { x: target.style.x, y: target.style.y }
     let last = origin
     let moved = false
-    const clamp = (n: number) => Math.round(Math.max(0, Math.min(100, n)) * 10) / 10
+    // The whole text box stays inside the frame: x is its center, y its bottom edge (both in % of the frame).
+    const el = event.currentTarget as HTMLElement
+    const w = el.offsetWidth, h = el.offsetHeight
+    const fit = (n: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, n)) * 10) / 10
+    const clampX = (n: number) => fit(n, (w / 2 / frame.width) * 100, 100 - (w / 2 / frame.width) * 100)
+    const clampY = (n: number) => fit(n, 0, 100 - (h / frame.height) * 100)
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - startX, dy = ev.clientY - startY
       if (!moved && Math.hypot(dx, dy) < 3) return
       moved = true
-      last = { x: clamp(origin.x + (dx / frame.width) * 100), y: clamp(origin.y - (dy / frame.height) * 100) }
+      last = { x: clampX(origin.x + (dx / frame.width) * 100), y: clampY(origin.y - (dy / frame.height) * 100) }
       setDrag({ id, ...last })
     }
     const up = () => {
@@ -196,9 +201,28 @@ function TextMenuLayer(props: { text: TextOverlay; box: Box; fonts: readonly str
     document.addEventListener('pointerdown', close, true)
     return () => document.removeEventListener('pointerdown', close, true)
   }, [props.onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  const layerRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ menuW: 0, menuH: 0, textH: 0 })
+  // Measured after every render so the menu moves with the text and stays inside the frame.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!menu) return
+    const textEl = document.querySelector<HTMLElement>(`[data-overlay-id="${props.text.id}"] .media-overlay-text-box`)
+    const next = { menuW: menu.offsetWidth, menuH: menu.offsetHeight, textH: textEl?.offsetHeight ?? 0 }
+    setSize(prev => (prev.menuW === next.menuW && prev.menuH === next.menuH && prev.textH === next.textH ? prev : next))
+  })
+  const W = props.box.width, H = props.box.height
   const { x, y } = props.text.style
-  return <div className="text-menu-layer" style={boxStyle(props.box)}>
-    <div className="text-menu-anchor" style={{ left: `${x}%`, top: `${100 - y}%` }}>
+  const gap = 10, margin = 8
+  const bottomEdge = H - (y / 100) * H
+  const centerX = (x / 100) * W
+  const left = Math.max(margin, Math.min(centerX - size.menuW / 2, W - size.menuW - margin))
+  let top = bottomEdge + gap
+  if (top + size.menuH > H - margin) top = bottomEdge - size.textH - gap - size.menuH
+  top = Math.max(margin, Math.min(top, H - size.menuH - margin))
+  return <div ref={layerRef} className="text-menu-layer" style={boxStyle(props.box)}>
+    <div ref={menuRef} className="text-menu-anchor" style={{ left, top }}>
       <TextFloatingMenu overlay={props.text} fonts={props.fonts} onStyle={props.onStyle} onRemove={props.onRemove} />
     </div>
   </div>
