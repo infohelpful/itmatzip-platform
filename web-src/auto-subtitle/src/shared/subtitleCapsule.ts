@@ -2,7 +2,7 @@
  * 캡슐 자막 프리셋과 강조 칩 스타일 — 프리뷰(`App.tsx`)와 영상 버닝(`ExportSubtitleFrame`)이 같은 값을 쓴다.
  *
  * 기준 디자인(글자 46px 기준): 배경 rgba(12,13,18,.66), 곡률 34px, 1px 흰색 8% 테두리,
- * 그림자 0 6px 24px 검정 35%, 여백 좌우 34px·위아래 16px, 1480px 를 넘으면 줄바꿈,
+ * 그림자 0 6px 24px 검정 35%, 여백 좌우 34px·위아래 16px, 영상 가로의 80%(좌우 10%씩 공백)를 넘으면 줄바꿈,
  * 글자 그림자 검정 35% 블러 6px, 외곽선 없음. 강조 칩은 곡률 10px 둥근 사각형.
  * 글자 크기를 바꾸면 여백·곡률·그림자·최대 너비도 같은 비율로 바뀐다.
  */
@@ -25,6 +25,9 @@ export const CAPSULE_PRESET = {
 } as const
 
 const REF_FONT_PX = 46
+
+/** 캡슐 최대 너비 비율 — 영상 가로의 80%(좌우 각 10% 여백) */
+export const CAPSULE_MAX_WIDTH_RATIO = 0.8
 
 export function parseSubtitleBoxStyle(raw: unknown): SubtitleBoxStyle {
   return raw === 'capsule' ? 'capsule' : 'classic'
@@ -49,15 +52,17 @@ export function capsuleBoxOverrides(args: {
   const f = Math.max(0.1, args.fontSizePx / REF_FONT_PX)
   const pad = Math.max(30, Math.min(150, Number.isFinite(args.bgPaddingPct) ? args.bgPaddingPct : 100)) / 100
   const px = (v: number) => `${Math.round(v * 100) / 100}px`
-  const stageMax = args.layoutWidth > 0 ? Math.floor(args.layoutWidth * 0.9) : 0
-  const capsuleMax = Math.round(1480 * f)
+  // 캡슐 최대 너비 = 영상 가로의 80%(좌우 각 10% 공백). 넘으면 글자가 2줄 이상으로 나뉜다.
+  const capsuleMax = args.layoutWidth > 0 ? Math.floor(args.layoutWidth * CAPSULE_MAX_WIDTH_RATIO) : 0
   return {
     padding: `${px(16 * f * pad)} ${px(34 * f * pad)}`,
     borderRadius: px(34 * f),
     border: '1px solid rgba(255, 255, 255, 0.08)',
     boxShadow: `0 ${px(6 * f)} ${px(24 * f)} rgba(0, 0, 0, 0.35)`,
     lineHeight: 1.3,
-    maxWidth: stageMax > 0 ? `${Math.min(capsuleMax, stageMax)}px` : `${capsuleMax}px`,
+    whiteSpace: 'normal',
+    overflowWrap: 'break-word',
+    maxWidth: capsuleMax > 0 ? `${capsuleMax}px` : `${CAPSULE_MAX_WIDTH_RATIO * 100}%`,
     textShadow: [...strokeShadows(args.strokeColor, args.strokeWidth), `0 0 ${px(6 * f)} rgba(0, 0, 0, 0.35)`].join(', ')
   }
 }

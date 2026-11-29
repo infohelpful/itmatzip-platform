@@ -57,6 +57,7 @@ import {
   compositionPositionAt,
   insertionGroups,
   overlaySourceRanges,
+  textOverlaySourceRanges,
   parseMediaEdits,
   pruneMediaAssets,
   sourceBoundaryToProgram,
@@ -65,12 +66,16 @@ import {
   type MediaAsset,
   type MediaEdits,
   type MediaInsertion,
+  type MediaAnchor,
+  type TextOverlay,
+  type TextOverlayStyle,
+  DEFAULT_TEXT_OVERLAY_STYLE,
   resolveMediaAnchor
 } from '../../shared/mediaComposition'
-import { insertionRows, moveOverlayEdge, overlayRowSpan, rowEndAnchor, rowStartAnchor } from '../../shared/mediaEditOps'
+import { insertionRows, moveOverlayEdge, overlayRowSpan, rowEndAnchor, rowStartAnchor, type RangeLike } from '../../shared/mediaEditOps'
 import { pickCompositionAsset, registerCompositionAsset } from './platform/compositionClient'
 import { MediaPreviewLayer, type InsertSession } from './components/MediaPreviewLayer'
-import { InsertedClipRow, OverlayGutter, clipSecondChips, insertedChipId, type ClipAddKind, type OverlayLane } from './components/MediaClipCards'
+import { InsertedClipRow, OverlayBadge, OverlayGutter, TextBadge, clipSecondChips, insertedChipId, type ClipAddKind, type OverlayLane } from './components/MediaClipCards'
 import type { SubtitleRowMedia } from './SubtitleVirtualList'
 import { isRemovedSubtitleRow } from '../../shared/editorPlayback'
 import type { PointerEvent as ReactPointerEvent } from 'react'
@@ -180,6 +185,11 @@ import { useVideoSeekUi } from './sync/useVideoSeekUi'
 type OverlayPhase = 'working' | 'success' | 'error'
 
 const VIDEO_EXTENSIONS = ['mp4', 'mkv', 'avi'] as const
+
+/** Image overlay or text overlay with this id (ids never collide: they carry different prefixes). */
+function findRangeById(edits: MediaEdits, id: string): RangeLike | undefined {
+  return edits.overlays.find(o => o.id === id) ?? edits.texts?.find(t => t.id === id)
+}
 
 /** `python_sidecar/main.py` 의 `_PEAKS_MAX_SAMPLES_PER_PIXEL_STALE` 와 맞출 것 */
 const PEAKS_JSON_MAX_SAMPLES_PER_PIXEL = 128
@@ -1941,6 +1951,11 @@ export default function App(): ReactElement {
   const previewOverlays = useMemo(
     () => (mediaEdits.overlays.length && mediaSourceDurationSec > 0
       ? overlaySourceRanges(mediaEdits, subtitles, mediaSourceDurationSec) : []),
+    [mediaEdits, subtitles, mediaSourceDurationSec]
+  )
+  const previewTexts = useMemo(
+    () => (mediaEdits.texts?.length && mediaSourceDurationSec > 0
+      ? textOverlaySourceRanges(mediaEdits, subtitles, mediaSourceDurationSec) : []),
     [mediaEdits, subtitles, mediaSourceDurationSec]
   )
   const displayDurationSec = mediaComposition ? mediaComposition.duration : editedDurationSec
@@ -5415,6 +5430,12 @@ export default function App(): ReactElement {
     }
   }, [applyMediaChange])
 
+  /** Sets the start/end anchors of an image overlay or a text overlay (one undo step). */
+  const patchRange = useCallback((id: string, patch: { start?: MediaAnchor; end?: MediaAnchor }) => {
+    runMediaChange(prev => (prev.overlays.some(o => o.id === id)
+      ? { ...prev, overlays: prev.overlays.map(o => (o.id === id ? { ...o, ...patch } : o)) }
+      : { ...prev, texts: (prev.texts ?? []).map(t => (t.id === id ? { ...t, ...patch } : t)) }))
+  }, [runMediaChange])
   /** Overlay range edge being dragged over the rows (preview only until release). */
   const [overlayDrag, setOverlayDragState] = useState<{ id: string; edge: 'start' | 'end'; row: number } | null>(null)
   const overlayDragRef = useRef(overlayDrag)
@@ -5423,20 +5444,20 @@ export default function App(): ReactElement {
     setOverlayDragState(next)
   }, [])
   /** New range from a dragged edge: the edge goes to the row under the pointer, never past the other edge. */
-  const overlayWithEdgeAtRow = useCallback((overlay: ImageOverlay, edge: 'start' | 'end', row: number): ImageOverlay | null => {
+  const overlayWithEdgeAtRow = useCallback((overlay: RangeLike, edge: 'start' | 'end', row: number): RangeLike | null => {
     const lines = subtitlesRef.current
     const span = overlayRowSpan(lines, overlay, mediaSourceDurationSec)
     const line = lines[row]
     if (!span || !line || isRemovedSubtitleRow(line)) return null
     return edge === 'start'
-      ? { ...overlay, start: rowStartAnchor(lines, Math.min(row, span.endRow)) }
-      : { ...overlay, end: rowEndAnchor(lines, Math.max(row, span.startRow)) }
+      ? { start: rowStartAnchor(lines, Math.min(row, span.endRow)), end: overlay.end }
+      : { start: overlay.start, end: rowEndAnchor(lines, Math.max(row, span.startRow)) }
   }, [mediaSourceDurationSec])
   const startOverlayDrag = useCallback((id: string, edge: 'start' | 'end', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
-    const overlay = mediaEditsRef.current.overlays.find(o => o.id === id)
+    const overlay = findRangeById(mediaEditsRef.current, id)
     const span = overlay ? overlayRowSpan(subtitlesRef.current, overlay, mediaSourceDurationSec) : null
     if (!span) return
     setOverlayDrag({ id, edge, row: edge === 'start' ? span.startRow : span.endRow })
@@ -5445,7 +5466,15 @@ export default function App(): ReactElement {
       const row = card ? Number(card.id.slice('subtitle-card-'.length)) : NaN
       return Number.isInteger(row) ? row : null
     }
+    // A word chip under the pointer takes the edge exactly: the handle lands on that word's start or end.
+    let chipHit: { wordId: string } | null = null
+    const chipAt = (x: number, y: number): { wordId: string } | null => {
+      const chip = document.elementFromPoint(x, y)?.closest<HTMLElement>('.subtitle-word-chip[data-word-id]')
+      if (!chip || chip.classList.contains('subtitle-word-chip--silence') || !chip.dataset.wordId) return null
+      return { wordId: chip.dataset.wordId }
+    }
     const move = (ev: PointerEvent) => {
+      chipHit = chipAt(ev.clientX, ev.clientY)
       // Near the list's top/bottom edge the list scrolls so the range can reach rows out of view.
       const list = document.querySelector<HTMLElement>('.subtitle-virtual-list')
       const box = list?.getBoundingClientRect()
@@ -5464,17 +5493,34 @@ export default function App(): ReactElement {
       window.removeEventListener('pointercancel', finish)
       const drag = overlayDragRef.current
       setOverlayDrag(null)
-      const current = drag && mediaEditsRef.current.overlays.find(o => o.id === drag.id)
-      const moved = current && overlayWithEdgeAtRow(current, drag.edge, drag.row)
-      if (moved && (moved.start !== current.start || moved.end !== current.end) &&
-          JSON.stringify([moved.start, moved.end]) !== JSON.stringify([current.start, current.end])) {
-        runMediaChange(prev => ({ ...prev, overlays: prev.overlays.map(o => (o.id === moved.id ? moved : o)) }))
+      const hit = chipHit as { wordId: string } | null
+      if (drag && hit) {
+        // Edge dropped on a word chip: that word's start or end. If the other edge would cross it, both sit on this word.
+        const lines = subtitlesRef.current
+        const duration = mediaSourceDurationSec
+        const at = (edge: 'start' | 'end'): MediaAnchor => ({ sourceTime: resolveMediaAnchor({ sourceTime: 0, wordId: hit.wordId, edge }, lines, duration), wordId: hit.wordId, edge })
+        const current = findRangeById(mediaEditsRef.current, drag.id)
+        if (current) {
+          const own = at(drag.edge)
+          const other = drag.edge === 'start' ? current.end : current.start
+          const ownTime = own.sourceTime
+          const otherTime = resolveMediaAnchor(other, lines, duration)
+          const crosses = drag.edge === 'start' ? ownTime >= otherTime - 1e-6 : ownTime <= otherTime + 1e-6
+          if (crosses) patchRange(drag.id, { start: at('start'), end: at('end') })
+          else patchRange(drag.id, drag.edge === 'start' ? { start: own } : { end: own })
+        }
+        return
+      }
+      const current = drag && findRangeById(mediaEditsRef.current, drag.id)
+      const moved = current && drag && overlayWithEdgeAtRow(current, drag.edge, drag.row)
+      if (drag && moved && JSON.stringify([moved.start, moved.end]) !== JSON.stringify([current!.start, current!.end])) {
+        patchRange(drag.id, { start: moved.start, end: moved.end })
       }
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', finish)
     window.addEventListener('pointercancel', finish)
-  }, [mediaSourceDurationSec, setOverlayDrag, overlayWithEdgeAtRow, runMediaChange])
+  }, [mediaSourceDurationSec, setOverlayDrag, overlayWithEdgeAtRow, runMediaChange, patchRange])
 
   const selectedRowsRef = useRef(selectedSubtitleRows)
   selectedRowsRef.current = selectedSubtitleRows
@@ -5588,11 +5634,32 @@ export default function App(): ReactElement {
     })
   }, [runMediaChange])
   const moveOverlayRange = useCallback((id: string, edge: 'start' | 'end', step: -1 | 1) => {
-    const overlay = mediaEditsRef.current.overlays.find(o => o.id === id)
+    const overlay = findRangeById(mediaEditsRef.current, id)
     if (!overlay) return
     const moved = moveOverlayEdge(subtitlesRef.current, overlay, mediaSourceDurationSec, edge, step)
-    if (moved) updateOverlay(id, { start: moved.start, end: moved.end })
-  }, [mediaSourceDurationSec, updateOverlay])
+    if (moved) patchRange(id, { start: moved.start, end: moved.end })
+  }, [mediaSourceDurationSec, patchRange])
+
+  /** Text overlay on the checked rows (first to last), or on the row the user is on. */
+  const addTextOverlay = useCallback((row: number) => {
+    const lines = subtitlesRef.current
+    const checked = [...selectedRowsRef.current].filter(i => lines[i] && !isRemovedSubtitleRow(lines[i]!)).sort((a, b) => a - b)
+    const first = checked.length ? checked[0]! : row
+    const last = checked.length ? checked[checked.length - 1]! : row
+    if (!lines[first] || isRemovedSubtitleRow(lines[first]!)) return
+    const item: TextOverlay = { id: `text-${crypto.randomUUID()}`, text: '텍스트', start: rowStartAnchor(lines, first),
+      end: rowEndAnchor(lines, last), style: { ...DEFAULT_TEXT_OVERLAY_STYLE } }
+    runMediaChange(prev => ({ ...prev, texts: [...(prev.texts ?? []), item] }))
+  }, [runMediaChange])
+  const updateText = useCallback((id: string, text: string) => {
+    runMediaChange(prev => ({ ...prev, texts: (prev.texts ?? []).map(t => (t.id === id ? { ...t, text } : t)) }))
+  }, [runMediaChange])
+  const updateTextStyle = useCallback((id: string, patch: Partial<TextOverlayStyle>) => {
+    runMediaChange(prev => ({ ...prev, texts: (prev.texts ?? []).map(t => (t.id === id ? { ...t, style: { ...t.style, ...patch } } : t)) }))
+  }, [runMediaChange])
+  const removeText = useCallback((id: string) => {
+    runMediaChange(prev => ({ ...prev, texts: (prev.texts ?? []).filter(t => t.id !== id) }))
+  }, [runMediaChange])
   /** New file for a clip or overlay; its range, length and settings stay (a video's range is clamped to the new file). */
   const replaceMediaFile = useCallback(async (target: { insertion?: string; overlay?: string }) => {
     pausePlayback('media-replace')
@@ -7438,6 +7505,17 @@ export default function App(): ReactElement {
     // Image overlays: a range line in the left gutter over the rows they cover (Vrew style).
     const lanesByRow = new Map<number, OverlayLane[]>()
     const taken = new Map<number, Set<number>>()
+    const pushLanes = (ref: { id: string; kind: 'image' | 'text' }, rowsCovered: number[], lane: number,
+      dragging: boolean, badge: OverlayLane['badge']) => {
+      rowsCovered.forEach((r, k) => {
+        const used = taken.get(r) ?? new Set<number>()
+        used.add(lane)
+        taken.set(r, used)
+        const list = lanesByRow.get(r) ?? []
+        list.push({ ...ref, rows: rowsCovered.length, lane, dragging, badge, isStart: k === 0, isEnd: k === rowsCovered.length - 1 })
+        lanesByRow.set(r, list)
+      })
+    }
     mediaEdits.overlays.forEach((saved, i) => {
       const drag = overlayDrag?.id === saved.id ? overlayDrag : null
       const o = (drag && overlayWithEdgeAtRow(saved, drag.edge, drag.row)) || saved
@@ -7450,25 +7528,36 @@ export default function App(): ReactElement {
       let lane = 0
       while (rowsCovered.some(r => taken.get(r)?.has(lane))) lane += 1
       const can = (edge: 'start' | 'end', step: -1 | 1) => moveOverlayEdge(lines, saved, duration, edge, step) !== null
-      const base = {
-        overlay: saved, asset: assets.get(saved.assetId), ready: readyMediaAssets.has(saved.assetId),
-        missing: mediaAssetState.get(saved.assetId) === 'missing', rows: rowsCovered.length, lane, dragging: !!drag,
-        canMove: { startUp: can('start', -1), startDown: can('start', 1), endUp: can('end', -1), endDown: can('end', 1),
-          front: i < mediaEdits.overlays.length - 1, back: i > 0 },
-        onChange: (patch: Partial<ImageOverlay>) => updateOverlay(saved.id, patch),
-        onMoveEdge: (edge: 'start' | 'end', step: -1 | 1) => moveOverlayRange(saved.id, edge, step),
-        onReorder: (step: -1 | 1) => reorderOverlay(saved.id, step),
-        onRemove: () => removeOverlay(saved.id),
-        onReplace: () => void replaceMediaFile({ overlay: saved.id })
-      }
-      rowsCovered.forEach((r, k) => {
-        const used = taken.get(r) ?? new Set<number>()
-        used.add(lane)
-        taken.set(r, used)
-        const list = lanesByRow.get(r) ?? []
-        list.push({ ...base, isStart: k === 0, isEnd: k === rowsCovered.length - 1 })
-        lanesByRow.set(r, list)
-      })
+      const badge = <OverlayBadge overlay={saved} asset={assets.get(saved.assetId)} ready={readyMediaAssets.has(saved.assetId)}
+        missing={mediaAssetState.get(saved.assetId) === 'missing'} rows={rowsCovered.length}
+        canMove={{ startUp: can('start', -1), startDown: can('start', 1), endUp: can('end', -1), endDown: can('end', 1),
+          front: i < mediaEdits.overlays.length - 1, back: i > 0 }}
+        onChange={(patch: Partial<ImageOverlay>) => updateOverlay(saved.id, patch)}
+        onMoveEdge={(edge: 'start' | 'end', step: -1 | 1) => moveOverlayRange(saved.id, edge, step)}
+        onReorder={(step: -1 | 1) => reorderOverlay(saved.id, step)}
+        onRemove={() => removeOverlay(saved.id)}
+        onReplace={() => void replaceMediaFile({ overlay: saved.id })} />
+      pushLanes({ id: saved.id, kind: 'image' }, rowsCovered, lane, !!drag, badge)
+    })
+    // Text overlays share the same gutter lanes (amber), with their own badge and editor.
+    ;(mediaEdits.texts ?? []).forEach(saved => {
+      const drag = overlayDrag?.id === saved.id ? overlayDrag : null
+      const o = (drag && overlayWithEdgeAtRow(saved, drag.edge, drag.row)) || saved
+      const span = overlayRowSpan(lines, o, duration)
+      if (!span) return
+      const rowsCovered: number[] = []
+      for (let r = span.startRow; r <= span.endRow; r++) if (!isRemovedSubtitleRow(lines[r]!)) rowsCovered.push(r)
+      if (!rowsCovered.length) return
+      let lane = 0
+      while (rowsCovered.some(r => taken.get(r)?.has(lane))) lane += 1
+      const can = (edge: 'start' | 'end', step: -1 | 1) => moveOverlayEdge(lines, saved, duration, edge, step) !== null
+      const badge = <TextBadge overlay={saved} rows={rowsCovered.length}
+        canMove={{ startUp: can('start', -1), startDown: can('start', 1), endUp: can('end', -1), endDown: can('end', 1) }}
+        onText={text => updateText(saved.id, text)}
+        onStyle={patch => updateTextStyle(saved.id, patch)}
+        onMoveEdge={(edge, step) => moveOverlayRange(saved.id, edge, step)}
+        onRemove={() => removeText(saved.id)} />
+      pushLanes({ id: saved.id, kind: 'text' }, rowsCovered, lane, !!drag, badge)
     })
     for (const [row, lanes] of lanesByRow) {
       map.set(row, { ...map.get(row), covered: true, gutter: <OverlayGutter lanes={lanes} onHandleDown={startOverlayDrag} /> })
@@ -8110,6 +8199,14 @@ export default function App(): ReactElement {
                   }}>
                   <EditorToolIcon name="watermark" /><span>이미지 덮기</span>
                 </button>
+                <button type="button" disabled={isExtracting || projectIoBusy || !(mediaSourceDurationSec > 0)}
+                  title="체크한 줄(여러 줄이면 첫 줄~마지막 줄)이 나오는 동안 화면에 텍스트를 올립니다. 체크가 없으면 지금 줄에 올립니다. 왼쪽 범위선의 ▲▼ 또는 끌어서 범위를 바꾸고, T 배지에서 내용과 모양을 고칩니다."
+                  onClick={() => {
+                    const checked = [...selectedSubtitleRows].sort((a, b) => a - b)
+                    addTextOverlay(checked[0] ?? activeSubtitleIndexRef.current ?? 0)
+                  }}>
+                  <EditorToolIcon name="watermark" /><span>텍스트 추가</span>
+                </button>
               </div>}
               {subtitles.length > 0 && <div className="editor-ai-tools" role="group" aria-label="AI 교정">
                 <AiProofread
@@ -8339,8 +8436,8 @@ export default function App(): ReactElement {
                     >
                       video를 재생할 수 없습니다.
                     </video>
-                    {mediaEdits.assets.length > 0 ? <MediaPreviewLayer assets={mediaEdits.assets} readyAssets={readyMediaAssets}
-                      overlays={previewOverlays} session={insertSession} volume={previewVolume} box={videoContentBox}
+                    {mediaEdits.assets.length > 0 || previewTexts.length > 0 ? <MediaPreviewLayer assets={mediaEdits.assets} readyAssets={readyMediaAssets}
+                      overlays={previewOverlays} texts={previewTexts} session={insertSession} volume={previewVolume} box={videoContentBox}
                       registerOverlayUpdate={registerMediaOverlayUpdate} onInsertTime={onInsertTime}
                       onInsertEnd={finishInsertSession} /> : null}
                     <div className="preview-frame-label" aria-hidden="true">{videoNaturalSize.width} × {videoNaturalSize.height}</div>
@@ -8566,7 +8663,7 @@ export default function App(): ReactElement {
                           onTogglePlayback={dispatchTogglePlayIntent}
                           timingEditor={timingEditor}
                           rowMedia={rowMedia}
-                          mediaGutter={mediaEdits.overlays.length > 0}
+                          mediaGutter={mediaEdits.overlays.length > 0 || (mediaEdits.texts?.length ?? 0) > 0}
                           rowNumberShift={mediaEdits.insertions.length ? rowNumberShift : undefined}
                           onAddClip={preparedMedia ? onAddMediaClip : undefined}
                           onEditWordTiming={openWordTiming}

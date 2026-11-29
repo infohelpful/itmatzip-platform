@@ -55,7 +55,7 @@ export type AutosubProjectFile = {
 }
 
 export function hasMediaEdits(edits: MediaEdits | null | undefined): edits is MediaEdits {
-  return !!edits && (edits.insertions.length > 0 || edits.overlays.length > 0)
+  return !!edits && (edits.insertions.length > 0 || edits.overlays.length > 0 || (edits.texts?.length ?? 0) > 0)
 }
 
 function isRecord(x: unknown): x is Record<string, unknown> {

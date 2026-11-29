@@ -402,6 +402,46 @@ def put_state(job_id: str, index: int, data: bytes) -> None:
     job["states"] += 1
 
 
+_TEXT_ID_RE = re.compile(r"^[A-Za-z0-9:_.\-]{1,200}$")
+
+
+def put_text(job_id: str, text_id: str, data: bytes) -> None:
+    """Keep one browser-rendered transparent PNG for a text overlay piece (full frame, render size)."""
+    job = _job(job_id)
+    if job["kind"] != "video" or job["state"] != "waiting":
+        raise ValueError("텍스트 이미지를 받을 수 있는 상태가 아닙니다.")
+    if not _TEXT_ID_RE.match(text_id or ""):
+        raise ValueError("텍스트 ID가 올바르지 않습니다.")
+    if _png_size(data) != job["render"]:
+        raise ValueError(f"텍스트 이미지 크기가 {job['render'][0]}x{job['render'][1]} 이 아닙니다.")
+    texts = job.setdefault("texts", {})
+    if text_id not in texts and len(texts) >= media_composition.MAX_ITEMS:
+        raise ValueError("텍스트가 너무 많습니다.")
+    path = job["tmp"] / f"text_{len(texts):06d}.png"
+    path.write_bytes(data)
+    texts[text_id] = path
+
+
+def _with_text_layers(composition: dict[str, Any] | None, job: dict[str, Any]) -> dict[str, Any] | None:
+    """Text overlays become full-frame PNG image overlays (on top of image overlays, under captions)."""
+    if composition is None or not composition.get("texts"):
+        return composition
+    uploaded = job.get("texts", {})
+    assets = list(composition.get("assets") or [])
+    overlays = list(composition.get("overlays") or [])
+    for t in composition["texts"]:
+        if not isinstance(t, dict) or not isinstance(t.get("id"), str):
+            raise ValueError("Invalid text overlay")
+        path = uploaded.get(t["id"])
+        if path is None:
+            raise ValueError("텍스트 이미지가 없습니다. 내보내기를 다시 시작해 주세요.")
+        asset_id = f"text-asset:{t['id']}"
+        assets.append({"id": asset_id, "kind": "image", "path": str(path)})
+        overlays.append({"id": f"text-overlay:{t['id']}", "assetId": asset_id,
+                         "start": t["start"], "end": t["end"], "fit": "contain"})
+    return {**composition, "assets": assets, "overlays": overlays}
+
+
 def _overlay_frames(job: dict[str, Any], ffmpeg: str, schedule: list[tuple[int, int]], total_frames: int, sink) -> None:
     """Write one BGRA frame per output frame: each state's image over its frames, blank elsewhere."""
     rw, rh = job["render"]
@@ -447,6 +487,7 @@ def start_encode(job_id: str, schedule: list[dict[str, Any]], clips: list[dict[s
     timing = job["timing"]
     if composition is not None and clips:
         raise ValueError("클립 계획과 미디어 편집을 동시에 지정할 수 없습니다.")
+    composition = _with_text_layers(composition, job)
     resolved = media_composition.resolve_composition(composition, timing) if composition is not None else None
     plan = [] if resolved else validate_clip_plan(clips, timing.duration)
     duration = resolved.duration if resolved else program_duration(plan)

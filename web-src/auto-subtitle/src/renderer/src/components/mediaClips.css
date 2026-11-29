@@ -166,3 +166,18 @@
 article + .media-row-slot { margin-top: var(--sv-gap, 10px); }
 .media-row-slot:has(+ article) { margin-bottom: var(--sv-gap, 10px); }
 .app .subtitle-card--virtual.inserted-clip-row { margin: 0; }
+
+/* ---- text overlays: range lane in the gutter (amber), badge with a text and style menu ---- */
+.overlay-lane.is-text { border-left-color: #e0a92f; }
+.text-badge-btn {
+  display: block; width: 32px; height: 32px; padding: 0; border-radius: 6px; border: 2px solid #e0a92f;
+  background: #1b1f20; color: #ffe2a0; font-size: 16px; font-weight: 800; cursor: pointer;
+}
+.text-overlay-menu { min-width: 280px; }
+.text-badge-input {
+  width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 6px 8px; border-radius: 5px;
+  border: 1px solid #3d4547; background: #101415; color: #e6eeef; font: inherit; font-size: 12px; resize: vertical;
+}
+.text-badge-slider { display: flex; align-items: center; gap: 6px; }
+.text-badge-slider input[type='range'] { width: 110px; accent-color: #10aecf; }
+.text-badge-slider span { min-width: 40px; text-align: right; font-size: 11px; color: #9fb0b4; font-variant-numeric: tabular-nums; }

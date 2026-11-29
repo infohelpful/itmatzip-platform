@@ -4,7 +4,10 @@
  * Anchors keep the word ID so later timing edits and splits move the clip with the word.
  */
 import { isRemovedSubtitleRow } from './editorPlayback'
-import { resolveMediaAnchor, type ImageOverlay, type MediaAnchor, type MediaEdits } from './mediaComposition'
+import { resolveMediaAnchor, type MediaAnchor, type MediaEdits } from './mediaComposition'
+
+/** Any range with a start and end anchor (image overlays and text overlays). */
+export type RangeLike = { start: MediaAnchor; end: MediaAnchor }
 import type { SubtitleLine, SubtitleWord } from './subtitles'
 
 const liveWords = (line: SubtitleLine | undefined): SubtitleWord[] => (line?.words ?? []).filter(w => !w.isDeleted)
@@ -68,7 +71,7 @@ export function insertionRows(lines: readonly SubtitleLine[], edits: MediaEdits,
 }
 
 /** First and last caption rows an overlay covers. */
-export function overlayRowSpan(lines: readonly SubtitleLine[], overlay: ImageOverlay, sourceDuration: number):
+export function overlayRowSpan(lines: readonly SubtitleLine[], overlay: RangeLike, sourceDuration: number):
   { startRow: number; endRow: number } | null {
   const start = resolveMediaAnchor(overlay.start, lines, sourceDuration)
   const end = resolveMediaAnchor(overlay.end, lines, sourceDuration)
@@ -82,8 +85,8 @@ export function overlayRowSpan(lines: readonly SubtitleLine[], overlay: ImageOve
  * Moves one edge of an overlay by whole visible rows (Vrew's 「적용 범위 변경」). The range always
  * keeps at least one row; null when the edge cannot move further that way.
  */
-export function moveOverlayEdge(lines: readonly SubtitleLine[], overlay: ImageOverlay, sourceDuration: number,
-  edge: 'start' | 'end', step: -1 | 1): ImageOverlay | null {
+export function moveOverlayEdge<T extends RangeLike>(lines: readonly SubtitleLine[], overlay: T, sourceDuration: number,
+  edge: 'start' | 'end', step: -1 | 1): T | null {
   const span = overlayRowSpan(lines, overlay, sourceDuration)
   if (!span) return null
   const visible = visibleRows(lines)

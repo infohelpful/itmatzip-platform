@@ -4,9 +4,9 @@ import { AgentOutdated, api, controller } from './agentClient'
 /** Explicit capability negotiation prevents an older agent silently ignoring media edits. */
 export async function requireCompositionSupport(): Promise<void> {
   try {
-    const result = await api<{ version: number; imageOverlay: boolean; imageInsert: boolean; videoInsert: boolean }>(
+    const result = await api<{ version: number; imageOverlay: boolean; imageInsert: boolean; videoInsert: boolean; textOverlay: boolean }>(
       '/composition/capabilities')
-    if (result.version !== 1 || !result.imageOverlay || !result.imageInsert || !result.videoInsert) throw new AgentOutdated()
+    if (result.version !== 1 || !result.imageOverlay || !result.imageInsert || !result.videoInsert || !result.textOverlay) throw new AgentOutdated()
   } catch (error) {
     if (error instanceof AgentOutdated) throw new Error('이미지·영상 삽입을 지원하는 ItMatZip 에이전트로 업데이트해 주세요.')
     throw error

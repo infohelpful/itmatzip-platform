@@ -78,6 +78,24 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(export.progress_percent("out_time_us=20000000", 10), 99)
         self.assertIsNone(export.progress_percent("frame=12", 10))
 
+    def test_text_pngs_become_full_frame_image_overlays_on_top(self):
+        job = export._new_job("video", self.root / "out.mp4")
+        job.update(render=(4, 2), states=0, timing=SimpleNamespace(duration=1.0))
+        with self.assertRaisesRegex(ValueError, "크기"):
+            export.put_text(job["id"], "text:a:0", _png(5, 2))
+        with self.assertRaisesRegex(ValueError, "ID"):
+            export.put_text(job["id"], "../evil", _png(4, 2))
+        export.put_text(job["id"], "text:a:0", _png(4, 2))
+        self.assertTrue(job["texts"]["text:a:0"].is_file())
+        composition = {"version": 1, "assets": [], "clips": [], "overlays": [], "duration": 1.0,
+                       "texts": [{"id": "text:a:0", "start": 0.0, "end": 1.0}]}
+        layered = export._with_text_layers(composition, job)
+        self.assertEqual(layered["assets"][0]["kind"], "image")
+        self.assertEqual(layered["overlays"][0]["assetId"], "text-asset:text:a:0")
+        self.assertEqual(composition["overlays"], [])
+        with self.assertRaisesRegex(ValueError, "텍스트 이미지가 없습니다"):
+            export._with_text_layers({**composition, "texts": [{"id": "text:b:0", "start": 0, "end": 1}]}, job)
+
     def test_states_must_arrive_in_order_at_render_size(self):
         job = export._new_job("video", self.root / "out.mp4")
         job.update(render=(4, 2), states=0, timing=SimpleNamespace(duration=1.0))

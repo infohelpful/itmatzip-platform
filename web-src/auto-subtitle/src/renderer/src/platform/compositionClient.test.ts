@@ -8,7 +8,7 @@ import { pickCompositionAsset, registerCompositionAsset } from './compositionCli
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(api).mockImplementation(async (path, body) => path === '/composition/capabilities'
-    ? { version: 1, imageOverlay: true, imageInsert: true, videoInsert: true }
+    ? { version: 1, imageOverlay: true, imageInsert: true, videoInsert: true, textOverlay: true }
     : { ...(body as object), width: 640, height: 360, duration: 12, hasAudio: true, sourceOriginSec: 0 })
 })
 

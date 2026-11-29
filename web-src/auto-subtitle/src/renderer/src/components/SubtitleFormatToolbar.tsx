@@ -80,6 +80,17 @@ function NumberField({ label, value, min, max, unit, onChange }: {
   </label>
 }
 
+function SliderField({ label, value, min, max, unit, onChange }: {
+  label: string; value: number; min: number; max: number; unit: string; onChange: (value: number) => void
+}) {
+  return <label className="format-slider-field">
+    <span>{label}</span>
+    <input name={label} type="range" aria-label={label} min={min} max={max} step={1} value={value}
+      onChange={(event) => onChange(Number(event.target.value))} />
+    <span className="format-slider-value">{value}{unit}</span>
+  </label>
+}
+
 function ColorPalette({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const [hex, setHex] = useState(value)
   useEffect(() => setHex(value), [value])
@@ -210,12 +221,12 @@ export function SubtitleFormatToolbar(props: Props) {
           {([['왼쪽', 25], ['가운데', 50], ['오른쪽', 75]] as const).map(([label, value]) => <button key={label} type="button"
             aria-pressed={props.x === value} onClick={() => props.onX(value)}>{label}</button>)}
         </div>
-        <NumberField label="좌우 위치" value={props.x} min={5} max={95} unit="%" onChange={props.onX} />
+        <SliderField label="좌우 위치" value={props.x} min={5} max={95} unit="%" onChange={props.onX} />
         <div className="format-position-presets" role="group" aria-label="상하 위치 선택">
           {([['위', 80], ['중간', 45], ['아래', 5]] as const).map(([label, value]) => <button key={label} type="button"
             aria-pressed={props.y === value} onClick={() => props.onY(value)}>{label}</button>)}
         </div>
-        <NumberField label="상하 위치" value={props.y} min={0} max={92} unit="%" onChange={props.onY} />
+        <SliderField label="상하 위치" value={props.y} min={0} max={92} unit="%" onChange={props.onY} />
         <p className="format-help">좌우: 왼쪽에서 자막 중심까지의 거리<br />상하: 화면 아래에서 자막 하단까지의 거리</p>
       </>}
     </div>, document.body)}

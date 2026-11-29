@@ -25,6 +25,7 @@ import { buildRenderSchedule } from '../../../shared/exportRenderSchedule'
 import { fillScheduleGaps } from '../../../shared/watermark'
 import type { ExportSubtitleUpdatePayload } from '../../../shared/ipc'
 import { SubtitleFrameRenderer } from './subtitleFrameRenderer'
+import { renderTextOverlayPng } from './textOverlayRenderer'
 import {
   AgentUnavailable, agentFetch, api, apiBinary, localAwareFetch, controller, controllerOrigin, mediaFileUrl, pathFromMediaUrl, readError, sleep, toolApiBase
 } from './agentClient'
@@ -257,6 +258,15 @@ export function createWebApi(): SidecarApi {
         }
       } finally {
         renderer.dispose()
+      }
+      // Text overlays: one transparent PNG per piece, drawn with the preview's layout rules.
+      const texts = req.composition?.texts ?? []
+      for (const [i, item] of texts.entries()) {
+        exportProgress.emit({ percent: 12, label: `텍스트 렌더 중 ${i + 1}/${texts.length}…`, encoderName })
+        const png = await renderTextOverlayPng(item, job.renderWidth, job.renderHeight)
+        const res = await agentFetch(`${toolApiBase}/export/video/${encodeURIComponent(job.jobId)}/text/${encodeURIComponent(item.id)}`,
+          { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: png })
+        if (!res.ok) throw new Error(await readError(res))
       }
       await api(`/export/video/${encodeURIComponent(job.jobId)}/encode`, {
         schedule: schedule.map((s) => ({ startFrame: s.startFrame, endFrame: s.endFrame })),

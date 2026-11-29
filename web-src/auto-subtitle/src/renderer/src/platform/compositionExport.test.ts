@@ -26,7 +26,7 @@ describe('composition export bridge', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(api).mockImplementation(async path => {
-      if (path === '/composition/capabilities') return { version: 1, imageOverlay: true, imageInsert: true, videoInsert: true }
+      if (path === '/composition/capabilities') return { version: 1, imageOverlay: true, imageInsert: true, videoInsert: true, textOverlay: true }
       if (path === '/export/downloads-dir') return { path: 'C:/output' }
       if (path === '/export/video') return { jobId: 'job', width: 640, height: 360, renderWidth: 640, renderHeight: 360,
         duration: 10, fps: 30, encoderName: 'CPU' }

@@ -254,7 +254,7 @@ async def get_gpu_install() -> dict[str, Any]:
 # -- media -------------------------------------------------------------------------------
 @router.get("/composition/capabilities")
 async def get_composition_capabilities() -> dict[str, Any]:
-    return {"version": 1, "imageOverlay": True, "imageInsert": True, "videoInsert": True, "fps": composition.FPS}
+    return {"version": 1, "imageOverlay": True, "imageInsert": True, "videoInsert": True, "textOverlay": True, "fps": composition.FPS}
 
 
 @router.post("/media/asset")
@@ -455,6 +455,18 @@ async def put_export_state(job_id: str, index: int, request: Request) -> dict[st
         raise HTTPException(status_code=413, detail="자막 이미지가 너무 큽니다.")
     try:
         await run_in_threadpool(export.put_state, job_id, index, data)
+    except (KeyError, ValueError) as error:
+        raise _bad(error) from error
+    return {"ok": True}
+
+
+@router.put("/export/video/{job_id}/text/{text_id}")
+async def put_export_text(job_id: str, text_id: str, request: Request) -> dict[str, Any]:
+    data = await request.body()
+    if len(data) > _MAX_STATE_PNG_BYTES:
+        raise HTTPException(status_code=413, detail="텍스트 이미지가 너무 큽니다.")
+    try:
+        await run_in_threadpool(export.put_text, job_id, text_id, data)
     except (KeyError, ValueError) as error:
         raise _bad(error) from error
     return {"ok": True}

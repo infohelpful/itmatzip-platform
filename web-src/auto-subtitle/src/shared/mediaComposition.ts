@@ -35,12 +35,42 @@ export type ImageOverlay = {
   end: MediaAnchor
   fit: MediaFit
 }
+/**
+ * Text shown over the original video for a range of caption words. Each item has its own style.
+ * `sizePct` is the glyph height as a percent of the video frame height, so the same value fits
+ * preview and export; `x` is the center and `y` the bottom edge, in percent of the frame.
+ */
+export type TextOverlayStyle = {
+  sizePct: number
+  textColor: string
+  bgColor: string
+  bgOpacity: number
+  boxStyle: 'classic' | 'capsule'
+  x: number
+  y: number
+}
+export type TextOverlay = {
+  id: string
+  text: string
+  start: MediaAnchor
+  end: MediaAnchor
+  style: TextOverlayStyle
+}
 export type MediaEdits = {
   version: 1
   assets: MediaAsset[]
   insertions: MediaInsertion[]
   /** Array order is stacking order: last is on top, below captions and watermark. */
   overlays: ImageOverlay[]
+  /** Text overlays (no asset). Absent in files saved before text overlays existed. */
+  texts?: TextOverlay[]
+}
+
+export const TEXT_OVERLAY_SIZE_RANGE = { min: 1, max: 30 } as const
+export const TEXT_OVERLAY_MAX_CHARS = 500
+
+export const DEFAULT_TEXT_OVERLAY_STYLE: TextOverlayStyle = {
+  sizePct: 5, textColor: '#ffffff', bgColor: '#000000', bgOpacity: 0, boxStyle: 'classic', x: 50, y: 10
 }
 
 type ClipBase = { id: string; programStart: number; duration: number }
@@ -53,11 +83,16 @@ export type CompositionOverlay = {
   id: string; assetId: string; start: number; end: number; fit: MediaFit
 }
 /** Resolved plan consumed by preview and export. Do not use this as editable project state. */
+export type CompositionText = {
+  id: string; text: string; style: TextOverlayStyle; start: number; end: number
+}
 export type MediaComposition = {
   version: 1
   assets: MediaAsset[]
   clips: CompositionClip[]
   overlays: CompositionOverlay[]
+  /** Text overlays in finished-video time (export of text is not wired yet). */
+  texts: CompositionText[]
   duration: number
 }
 
@@ -75,7 +110,8 @@ function anchor(x: unknown): x is MediaAnchor {
 export function parseMediaEdits(raw: unknown): MediaEdits {
   if (!record(raw) || raw.version !== 1 || !Array.isArray(raw.assets) ||
       !Array.isArray(raw.insertions) || !Array.isArray(raw.overlays) ||
-      [raw.assets, raw.insertions, raw.overlays].some(items => items.length > 10000)) throw new Error('미디어 편집 데이터가 올바르지 않습니다.')
+      (raw.texts !== undefined && !Array.isArray(raw.texts)) ||
+      [raw.assets, raw.insertions, raw.overlays, raw.texts ?? []].some(items => items.length > 10000)) throw new Error('미디어 편집 데이터가 올바르지 않습니다.')
   const ids = new Set<string>()
   const unique = (id: unknown): id is string => {
     if (!name(id) || ids.has(id)) return false
@@ -107,7 +143,29 @@ export function parseMediaEdits(raw: unknown): MediaEdits {
         !anchor(o.start) || !anchor(o.end) || !fit(o.fit)) throw new Error('이미지 적용 범위가 올바르지 않습니다.')
     return { id: o.id, assetId: o.assetId, start: { ...o.start }, end: { ...o.end }, fit: o.fit }
   })
-  return { version: 1, assets, insertions, overlays }
+  const texts = parseTextOverlays(raw.texts ?? [], unique)
+  return texts.length
+    ? { version: 1, assets, insertions, overlays, texts }
+    : { version: 1, assets, insertions, overlays }
+}
+
+const hexColor = (x: unknown): x is string => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x)
+const within = (x: unknown, min: number, max: number): x is number => finite(x) && x >= min && x <= max
+
+function parseTextOverlays(raw: unknown[], unique: (id: unknown) => id is string): TextOverlay[] {
+  return raw.map(t => {
+    const s = record(t) ? t.style : undefined
+    if (!record(t) || !unique(t.id) || typeof t.text !== 'string' || !t.text.trim() ||
+        t.text.length > TEXT_OVERLAY_MAX_CHARS || !anchor(t.start) || !anchor(t.end) || !record(s) ||
+        !within(s.sizePct, TEXT_OVERLAY_SIZE_RANGE.min, TEXT_OVERLAY_SIZE_RANGE.max) ||
+        !hexColor(s.textColor) || !hexColor(s.bgColor) || !within(s.bgOpacity, 0, 100) ||
+        (s.boxStyle !== 'classic' && s.boxStyle !== 'capsule') || !within(s.x, 0, 100) || !within(s.y, 0, 100)) {
+      throw new Error('텍스트 적용 범위가 올바르지 않습니다.')
+    }
+    return { id: t.id, text: t.text, start: { ...t.start }, end: { ...t.end },
+      style: { sizePct: s.sizePct as number, textColor: s.textColor as string, bgColor: s.bgColor as string,
+        bgOpacity: s.bgOpacity as number, boxStyle: s.boxStyle, x: s.x as number, y: s.y as number } }
+  })
 }
 
 /** Word timing edits follow the word ID; removed IDs fall back to the last stored source boundary. */
@@ -175,7 +233,7 @@ export function buildMediaComposition(sourceDuration: number, cuts: readonly Cut
   }
   appendSource(sourceDuration)
   if (!clips.length) throw new Error('내보낼 영상 구간이 없습니다.')
-  const plan: MediaComposition = { version: 1, assets: clean.assets, clips, overlays: [], duration: programStart }
+  const plan: MediaComposition = { version: 1, assets: clean.assets, clips, overlays: [], texts: [], duration: programStart }
   const sourceClips = compositionSourceClips(plan)
   plan.overlays = clean.overlays.flatMap(o => {
     const start = resolveMediaAnchor(o.start, subtitles, sourceDuration)
@@ -185,6 +243,9 @@ export function buildMediaComposition(sourceDuration: number, cuts: readonly Cut
       id: `overlay:${o.id}:${i}`, assetId: o.assetId, start: p.start, end: p.end, fit: o.fit
     }))
   })
+  plan.texts = textOverlaySourceRanges(clean, subtitles, sourceDuration).flatMap(t =>
+    mapSourceIntervalToProgram(t.start, t.end, sourceClips).map((p, i) => ({
+      id: `text:${t.id}:${i}`, text: t.text, style: t.style, start: p.start, end: p.end })))
   return plan
 }
 
@@ -268,6 +329,16 @@ export function overlaySourceRanges(edits: MediaEdits, subtitles: readonly Subti
     const start = resolveMediaAnchor(o.start, subtitles, sourceDuration)
     const end = resolveMediaAnchor(o.end, subtitles, sourceDuration)
     return end > start ? [{ id: o.id, assetId: o.assetId, start, end, fit: o.fit }] : []
+  })
+}
+
+/** Text overlays in original time (word-anchored, so they follow timing edits); empty ranges are dropped. */
+export function textOverlaySourceRanges(edits: MediaEdits, subtitles: readonly SubtitleLine[], sourceDuration: number):
+  Array<{ id: string; text: string; style: TextOverlayStyle; start: number; end: number }> {
+  return (edits.texts ?? []).flatMap(t => {
+    const start = resolveMediaAnchor(t.start, subtitles, sourceDuration)
+    const end = resolveMediaAnchor(t.end, subtitles, sourceDuration)
+    return end > start ? [{ id: t.id, text: t.text, style: t.style, start, end }] : []
   })
 }
 

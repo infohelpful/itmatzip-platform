@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { InsertionGroup, MediaAsset, MediaFit } from '../../../shared/mediaComposition'
+import { type InsertionGroup, type MediaAsset, type MediaFit, type TextOverlayStyle } from '../../../shared/mediaComposition'
 import { useAssetUrl } from '../platform/assetUrl'
 import './mediaClips.css'
 
@@ -10,6 +10,7 @@ import './mediaClips.css'
 export type InsertSession = { seq: number; group: InsertionGroup; offset: number; playing: boolean }
 
 export type PreviewOverlay = { id: string; assetId: string; start: number; end: number; fit: MediaFit }
+export type PreviewText = { id: string; text: string; start: number; end: number; style: TextOverlayStyle }
 
 type Box = { left: number; top: number; width: number; height: number }
 
@@ -17,6 +18,8 @@ type Props = {
   assets: readonly MediaAsset[]
   readyAssets: ReadonlySet<string>
   overlays: readonly PreviewOverlay[]
+  /** Text overlays in original time; shown with the same visibility rule as image overlays. */
+  texts?: readonly PreviewText[]
   session: InsertSession | null
   volume: number
   /** The video frame inside the preview stack; overlays and inserted clips cover exactly this box. */
@@ -33,10 +36,13 @@ const boxStyle = (box: Box): CSSProperties => box.width > 0 && box.height > 0
 
 export function MediaPreviewLayer(props: Props) {
   const { assets, readyAssets, overlays, session, registerOverlayUpdate } = props
+  const texts = props.texts ?? []
   const assetsById = useMemo(() => new Map(assets.map(a => [a.id, a])), [assets])
   const overlayRootRef = useRef<HTMLDivElement>(null)
   const overlaysRef = useRef(overlays)
   overlaysRef.current = overlays
+  const textsRef = useRef(texts)
+  textsRef.current = texts
   const sessionRef = useRef(session)
   sessionRef.current = session
   const lastSourceRef = useRef(0)
@@ -49,7 +55,7 @@ export function MediaPreviewLayer(props: Props) {
       if (!root) return
       const hidden = sessionRef.current !== null
       for (const el of Array.from(root.children) as HTMLElement[]) {
-        const o = overlaysRef.current.find(item => item.id === el.dataset.overlayId)
+        const o = findRange(el.dataset.overlayId, overlaysRef.current, textsRef.current)
         el.style.visibility = !hidden && o && sourceSec >= o.start - 1e-6 && sourceSec < o.end ? 'visible' : 'hidden'
       }
     }
@@ -62,7 +68,7 @@ export function MediaPreviewLayer(props: Props) {
     const hidden = session !== null
     const t = lastSourceRef.current
     for (const el of Array.from(root.children) as HTMLElement[]) {
-      const o = overlays.find(item => item.id === el.dataset.overlayId)
+      const o = findRange(el.dataset.overlayId, overlays, texts)
       el.style.visibility = !hidden && o && t >= o.start - 1e-6 && t < o.end ? 'visible' : 'hidden'
     }
   })
@@ -71,10 +77,54 @@ export function MediaPreviewLayer(props: Props) {
     <div ref={overlayRootRef} className="media-overlay-layer" style={boxStyle(props.box)} aria-hidden="true">
       {overlays.map(o => <OverlayImage key={o.id} id={o.id} asset={assetsById.get(o.assetId)}
         ready={readyAssets.has(o.assetId)} fit={o.fit} />)}
+      {texts.map(t => <OverlayText key={t.id} id={t.id} text={t.text} style={t.style} box={props.box} />)}
     </div>
     {session ? <InsertPlayer key={session.seq} session={session} assetsById={assetsById} readyAssets={readyAssets}
       volume={props.volume} box={props.box} onTime={props.onInsertTime} onEnd={props.onInsertEnd} /> : null}
   </>
+}
+
+function findRange(id: string | undefined, images: readonly { id: string; start: number; end: number }[],
+  texts: readonly { id: string; start: number; end: number }[]) {
+  return images.find(item => item.id === id) ?? texts.find(item => item.id === id)
+}
+
+/** Text over the frame: size and position are percentages of the frame, so it matches export. */
+export function textOverlayCss(style: TextOverlayStyle, box: Box): CSSProperties {
+  const capsule = style.boxStyle === 'capsule'
+  const alpha = Math.max(0, Math.min(1, style.bgOpacity / 100))
+  const bg = hexToRgba(style.bgColor, alpha)
+  return {
+    position: 'absolute',
+    left: `${style.x}%`,
+    bottom: `${style.y}%`,
+    transform: 'translateX(-50%)',
+    fontSize: `${Math.max(1, (style.sizePct / 100) * (box.height > 0 ? box.height : 1000))}px`,
+    lineHeight: 1.3,
+    fontWeight: 800,
+    color: style.textColor,
+    background: bg,
+    padding: capsule ? '0.25em 0.9em' : '0.15em 0.4em',
+    borderRadius: capsule ? '999px' : '0.2em',
+    maxWidth: `${Math.round(CAPSULE_MAX_RATIO * 100)}%`,
+    width: 'max-content',
+    whiteSpace: 'normal',
+    overflowWrap: 'break-word',
+    textAlign: 'center',
+    textShadow: '0 0 0.12em rgba(0,0,0,0.6)'
+  }
+}
+const CAPSULE_MAX_RATIO = 0.8
+
+function hexToRgba(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
+function OverlayText(props: { id: string; text: string; style: TextOverlayStyle; box: Box }) {
+  return <div className="media-overlay-item media-overlay-text" data-overlay-id={props.id} style={{ visibility: 'hidden' }}>
+    <div style={textOverlayCss(props.style, props.box)}>{props.text}</div>
+  </div>
 }
 
 function OverlayImage(props: { id: string; asset: MediaAsset | undefined; ready: boolean; fit: MediaFit }) {

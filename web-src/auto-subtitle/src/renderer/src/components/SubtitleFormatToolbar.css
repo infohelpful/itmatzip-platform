@@ -37,6 +37,9 @@
 .format-size-presets button, .format-position-presets button, .format-clear { min-height: 32px; cursor: pointer; }
 .format-position-presets { display: flex; gap: 6px; margin-top: 12px; }
 .format-position-presets button { flex: 1; }
+.format-slider-field { display: grid; grid-template-columns: 64px 1fr 48px; align-items: center; gap: 10px; margin: 12px 0; font-size: 12px; color: #dfe6e7; }
+.format-slider-field input[type='range'] { width: 100%; margin: 0; accent-color: #10aecf; cursor: pointer; }
+.format-slider-value { text-align: right; font-variant-numeric: tabular-nums; color: #9fb0b4; }
 .format-clear { width: 100%; margin-top: 8px; }
 .format-help { color: #94a5a8; font-size: 11px; line-height: 1.7; margin: 12px 0 0; }
 /* 자막 디자인 프리셋·강조 색 */

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import type { ImageOverlay, MediaAsset, MediaFit, MediaInsertion } from '../../../shared/mediaComposition'
+import { TEXT_OVERLAY_MAX_CHARS, TEXT_OVERLAY_SIZE_RANGE, type ImageOverlay, type MediaAsset, type MediaFit, type MediaInsertion,
+  type TextOverlay, type TextOverlayStyle } from '../../../shared/mediaComposition'
 import { useAssetUrl } from '../platform/assetUrl'
 import './mediaClips.css'
 
@@ -282,36 +283,118 @@ export function OverlayBadge(p: OverlayBadgeProps) {
   </div>
 }
 
-export type OverlayLane = Omit<OverlayBadgeProps, 'rows'> & {
+/** One range in the gutter: an image overlay or a text overlay. `badge` is drawn on its first row. */
+export type OverlayLane = {
+  id: string
+  kind: 'image' | 'text'
   rows: number
-  /** Horizontal lane (overlapping overlays sit side by side). */
+  /** Horizontal lane (overlapping ranges sit side by side). */
   lane: number
   isStart: boolean
   isEnd: boolean
   dragging: boolean
+  badge: ReactNode
 }
 
 /**
- * Left of a caption row: the image overlay's range line (continuous over the rows it covers), the
- * thumbnail on its first row, and handles on both ends to drag the range over rows (Vrew style).
+ * Left of a caption row: the range line (continuous over the rows it covers), the badge on its first
+ * row, and handles on both ends to drag the range over rows (Vrew style).
  */
 export function OverlayGutter(props: {
   lanes: OverlayLane[]
-  onHandleDown: (overlayId: string, edge: 'start' | 'end', event: ReactPointerEvent<HTMLElement>) => void
+  onHandleDown: (id: string, edge: 'start' | 'end', event: ReactPointerEvent<HTMLElement>) => void
 }) {
   const starts = props.lanes.filter(l => l.isStart)
   return <div className="overlay-gutter" data-waveform-no-dismiss="1" onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
     {props.lanes.map(l => (
-      <div key={l.overlay.id} className={`overlay-lane${l.isStart ? ' is-start' : ''}${l.isEnd ? ' is-end' : ''}${l.dragging ? ' is-dragging' : ''}`}
+      <div key={`${l.kind}:${l.id}`} className={`overlay-lane${l.kind === 'text' ? ' is-text' : ''}${l.isStart ? ' is-start' : ''}${l.isEnd ? ' is-end' : ''}${l.dragging ? ' is-dragging' : ''}`}
         style={{ left: 38 + l.lane * 6 }}>
-        {l.isStart ? <span className="overlay-handle overlay-handle--start" role="slider" aria-label="이미지 표시 시작 줄 (끌어서 변경)"
-          aria-valuenow={0} title="끌어서 시작 줄 변경" onPointerDown={e => props.onHandleDown(l.overlay.id, 'start', e)} /> : null}
-        {l.isEnd ? <span className="overlay-handle overlay-handle--end" role="slider" aria-label="이미지 표시 끝 줄 (끌어서 변경)"
-          aria-valuenow={l.rows} title="끌어서 끝 줄 변경" onPointerDown={e => props.onHandleDown(l.overlay.id, 'end', e)} /> : null}
+        {l.isStart ? <span className="overlay-handle overlay-handle--start" role="slider" aria-label={`${l.kind === 'text' ? '텍스트' : '이미지'} 표시 시작 줄 (끌어서 변경)`}
+          aria-valuenow={0} title="끌어서 시작 줄 변경" onPointerDown={e => props.onHandleDown(l.id, 'start', e)} /> : null}
+        {l.isEnd ? <span className="overlay-handle overlay-handle--end" role="slider" aria-label={`${l.kind === 'text' ? '텍스트' : '이미지'} 표시 끝 줄 (끌어서 변경)`}
+          aria-valuenow={l.rows} title="끌어서 끝 줄 변경" onPointerDown={e => props.onHandleDown(l.id, 'end', e)} /> : null}
       </div>
     ))}
-    {starts.map((l, i) => <div key={l.overlay.id} className="overlay-thumb-slot" style={{ top: 12 + i * 40 }}>
-      <OverlayBadge {...l} />
+    {starts.map((l, i) => <div key={`${l.kind}:${l.id}`} className="overlay-thumb-slot" style={{ top: 12 + i * 40 }}>
+      {l.badge}
     </div>)}
   </div>
+}
+
+export type TextBadgeProps = {
+  overlay: TextOverlay
+  rows: number
+  canMove: { startUp: boolean; startDown: boolean; endUp: boolean; endDown: boolean }
+  onText: (text: string) => void
+  onStyle: (patch: Partial<TextOverlayStyle>) => void
+  onMoveEdge: (edge: 'start' | 'end', step: -1 | 1) => void
+  onRemove: () => void
+}
+
+/** Badge for a text overlay on its first row; opens the text and style editor (Vrew-style menu). */
+export function TextBadge(p: TextBadgeProps) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', close, true)
+    return () => document.removeEventListener('pointerdown', close, true)
+  }, [open])
+  const row = (label: string, children: ReactNode) => <div className="overlay-menu-row"><span>{label}</span>{children}</div>
+  const style = p.overlay.style
+  return <div ref={rootRef} className="overlay-badge" data-waveform-no-dismiss="1"
+    onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}
+    onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setOpen(false) }}>
+    <button type="button" className="text-badge-btn" aria-expanded={open}
+      aria-label={`텍스트 설정 · ${p.overlay.text} (${p.rows}줄)`} title={`${p.overlay.text} · ${p.rows}줄에 표시`}
+      onClick={() => setOpen(v => !v)}>
+      <span aria-hidden="true">T</span>
+    </button>
+    {open ? <div className="overlay-menu text-overlay-menu" role="dialog" aria-label="텍스트 설정">
+      <TextDraftInput value={p.overlay.text} onCommit={p.onText} />
+      {row('크기', <span className="text-badge-slider"><input type="range" aria-label="글자 크기"
+        min={TEXT_OVERLAY_SIZE_RANGE.min} max={TEXT_OVERLAY_SIZE_RANGE.max} step={0.5} value={style.sizePct}
+        onChange={e => p.onStyle({ sizePct: Number(e.target.value) })} /><span>{style.sizePct}%</span></span>)}
+      {row('글자색', <input type="color" aria-label="글자색" value={style.textColor} onChange={e => p.onStyle({ textColor: e.target.value })} />)}
+      {row('배경색', <input type="color" aria-label="배경색" value={style.bgColor} onChange={e => p.onStyle({ bgColor: e.target.value })} />)}
+      {row('배경 진하기', <span className="text-badge-slider"><input type="range" aria-label="배경 진하기" min={0} max={100} step={1}
+        value={style.bgOpacity} onChange={e => p.onStyle({ bgOpacity: Number(e.target.value) })} /><span>{style.bgOpacity}%</span></span>)}
+      {row('모양', <span className="overlay-step">
+        <button type="button" aria-pressed={style.boxStyle === 'classic'} onClick={() => p.onStyle({ boxStyle: 'classic' })}>기본</button>
+        <button type="button" aria-pressed={style.boxStyle === 'capsule'} onClick={() => p.onStyle({ boxStyle: 'capsule' })}>캡슐</button>
+      </span>)}
+      {row('좌우', <span className="text-badge-slider"><input type="range" aria-label="텍스트 좌우 위치" min={0} max={100} step={1}
+        value={style.x} onChange={e => p.onStyle({ x: Number(e.target.value) })} /><span>{style.x}%</span></span>)}
+      {row('상하', <span className="text-badge-slider"><input type="range" aria-label="텍스트 상하 위치" min={0} max={100} step={1}
+        value={style.y} onChange={e => p.onStyle({ y: Number(e.target.value) })} /><span>{style.y}%</span></span>)}
+      {row('시작 줄', <span className="overlay-step">
+        <button type="button" disabled={!p.canMove.startUp} onClick={() => p.onMoveEdge('start', -1)} aria-label="텍스트 시작을 한 줄 위로">▲</button>
+        <button type="button" disabled={!p.canMove.startDown} onClick={() => p.onMoveEdge('start', 1)} aria-label="텍스트 시작을 한 줄 아래로">▼</button>
+      </span>)}
+      {row('끝 줄', <span className="overlay-step">
+        <button type="button" disabled={!p.canMove.endUp} onClick={() => p.onMoveEdge('end', -1)} aria-label="텍스트 끝을 한 줄 위로">▲</button>
+        <button type="button" disabled={!p.canMove.endDown} onClick={() => p.onMoveEdge('end', 1)} aria-label="텍스트 끝을 한 줄 아래로">▼</button>
+      </span>)}
+      <div className="overlay-menu-actions">
+        <button type="button" className="is-danger" onClick={() => { setOpen(false); p.onRemove() }}>삭제</button>
+      </div>
+    </div> : null}
+  </div>
+}
+
+/** Text is committed on blur or Enter, so typing does not rebuild the whole list on every key. */
+function TextDraftInput(props: { value: string; onCommit: (text: string) => void }) {
+  const [draft, setDraft] = useState(props.value)
+  useEffect(() => setDraft(props.value), [props.value])
+  const commit = () => {
+    const next = draft.trim()
+    if (next && next !== props.value) props.onCommit(next.slice(0, TEXT_OVERLAY_MAX_CHARS))
+    else setDraft(props.value)
+  }
+  return <textarea className="text-badge-input" aria-label="텍스트 내용" rows={2} maxLength={TEXT_OVERLAY_MAX_CHARS}
+    value={draft} onChange={e => setDraft(e.target.value)} onBlur={commit}
+    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); (e.target as HTMLTextAreaElement).blur() } }} />
 }
