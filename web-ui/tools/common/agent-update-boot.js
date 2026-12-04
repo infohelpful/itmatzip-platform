@@ -14,6 +14,7 @@ const words = {
     awaitingAdmin: "설치 승인 창을 띄웠습니다. [예]를 눌러 주세요. 화면에 안 보이면 아래 작업 표시줄에서 깜빡이는 방패(관리자) 아이콘을 눌러 승인해 주세요.",
     restarting: (sec) => `설치 중입니다… ${sec}초 경과 (보통 1~3분). 설치 진행 창이 끝나면 에이전트가 자동으로 다시 켜지고 이 화면이 새로고침됩니다. 이 창을 닫지 마세요.`,
     done: "업데이트가 완료되었습니다. 화면을 새로고침합니다…",
+    rolledBack: (current) => `업데이트 설치가 끝나지 않아 이전 버전(${current})으로 되돌아왔습니다. 잠시 후 다시 시도해 주세요. 계속 실패하면 아래 설치 파일을 직접 실행해 주세요.`,
     legacy: "이 설치본은 웹에서 즉시 업데이트를 시작하는 기능이 없습니다. 자동 업데이트를 기다리거나 아래 설치 파일을 실행해 주세요.",
     download: "최신 설치 파일 받기",
     failed: "업데이트를 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.",
@@ -27,6 +28,7 @@ const words = {
     awaitingAdmin: "Approve the Windows administrator prompt. If you cannot see it, click the flashing shield icon in the taskbar.",
     restarting: (sec) => `Installing… ${sec}s (usually 1–3 min). The agent restarts automatically and this page reloads when the installer finishes. Keep this window open.`,
     done: "Update complete. Refreshing…",
+    rolledBack: (current) => `The update did not finish and the agent is back on ${current}. Try again shortly, or run the installer below if it keeps failing.`,
     legacy: "This agent cannot start an update from the website. Wait for its automatic update or run the installer below.",
     download: "Download installer", failed: "Could not start the update. Please try again.",
   },
@@ -39,6 +41,7 @@ const words = {
     awaitingAdmin: "管理者権限の確認を承認してください。表示されない場合はタスクバーで点滅する盾アイコンをクリックしてください。",
     restarting: (sec) => `インストール中です… ${sec}秒経過（通常1〜3分）。完了するとエージェントが自動で再起動し、この画面が再読み込みされます。`,
     done: "更新が完了しました。画面を再読み込みします…",
+    rolledBack: (current) => `更新を完了できず、以前のバージョン（${current}）に戻りました。しばらくしてから再試行するか、以下のインストーラーを実行してください。`,
     legacy: "このバージョンは Web からの即時更新に対応していません。自動更新を待つか、以下のインストーラーを実行してください。",
     download: "インストーラーをダウンロード", failed: "更新を開始できませんでした。しばらくしてから再試行してください。",
   },
@@ -51,6 +54,7 @@ const words = {
     awaitingAdmin: "请批准 Windows 管理员权限提示。如果看不到，请点击任务栏中闪烁的盾牌图标。",
     restarting: (sec) => `正在安装… 已用 ${sec} 秒（通常 1~3 分钟）。安装完成后代理程序会自动重新启动并刷新此页面。`,
     done: "更新完成，正在刷新页面…",
+    rolledBack: (current) => `更新未能完成，已恢复为之前的版本（${current}）。请稍后重试，或运行下方安装程序。`,
     legacy: "此版本无法从网页启动即时更新。请等待自动更新，或运行下方安装程序。",
     download: "下载安装程序", failed: "无法开始更新，请稍后重试。",
   },
@@ -161,6 +165,7 @@ function showUpdateDialog(installed, release, immediateSupported) {
       if (!response.ok && response.status !== 409) throw new Error(`HTTP ${response.status}`);
       status.textContent = t.running;
       let installStartedAt = 0;
+      let idleAfterInstall = 0;
       for (let attempt = 0; attempt < 240 && !closed; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
         let health;
@@ -183,8 +188,22 @@ function showUpdateDialog(installed, release, immediateSupported) {
         if (health.update_error) {
           // The agent already phrases these for users (UAC canceled, download failed, ...).
           status.textContent = String(health.update_error);
+          if (download.href) download.hidden = false;
           return;
         }
+        // The agent went away for the installer and came back on the same version with nothing in
+        // progress: the installer rolled back. Say so instead of "installing…" until the timeout.
+        const busy = health.update_checking || health.update_downloading || health.update_applying || health.update_phase;
+        if (installStartedAt && !busy) {
+          idleAfterInstall += 1;
+          if (idleAfterInstall >= 3) {
+            status.textContent = t.rolledBack(health.agent_version || installed);
+            if (download.href) download.hidden = false;
+            return;
+          }
+          continue;
+        }
+        idleAfterInstall = 0;
         status.textContent = runningText(t, health);
       }
       if (!closed) throw new Error("timeout");

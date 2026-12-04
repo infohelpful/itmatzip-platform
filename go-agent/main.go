@@ -335,6 +335,7 @@ func runAgent(port int, grpcPort int, fastapiPort int, startGRPC bool, startFast
 	}
 	ensureBundledFFmpegInstalled()
 	setupLogging()
+	prepareBundledEngine()
 	initJobObject()
 
 	grpcAddr := fmt.Sprintf("%s:%d", defaultHost, grpcPort)

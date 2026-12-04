@@ -106,6 +106,7 @@ func (wm *workerManager) startGRPCWorker(ctx context.Context) error {
 	cmd.Dir = workerDir
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("ITMATZIP_AGENT_INSTALL_ROOT=%s", installRootPath),
+		fmt.Sprintf("ITMATZIP_ENGINE_ROOT=%s", engineRootPath),
 		fmt.Sprintf("ITMATZIP_AGENT_DATA=%s", settingsRootPath),
 		fmt.Sprintf("PYTHONPATH=%s", workerDir),
 		"PYTHONNOUSERSITE=1",

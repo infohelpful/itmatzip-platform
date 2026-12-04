@@ -73,6 +73,9 @@ type updateSnapshot struct {
 	Phase         string `json:"phase,omitempty"`
 	DownloadBytes int64  `json:"download_bytes,omitempty"`
 	DownloadTotal int64  `json:"download_total,omitempty"`
+	// UpdatedFrom: the version this tray replaced (set once after a successful update).
+	UpdatedFrom string        `json:"updated_from,omitempty"`
+	LastResult  *updateResult `json:"last_result,omitempty"`
 }
 
 type updateManager struct {
@@ -82,6 +85,8 @@ type updateManager struct {
 	manifestURL  string
 	updatesRoot  string
 	localVersion string
+	// failedVersion: the last update to this version rolled back; background checks skip it.
+	failedVersion string
 }
 
 func newUpdateManager() *updateManager {
@@ -300,7 +305,7 @@ func (u *updateManager) writeApplyScript() (string, error) {
 	return scriptPath, nil
 }
 
-func (u *updateManager) spawnMSIUpdater(msiPath string) error {
+func (u *updateManager) spawnMSIUpdater(msiPath, targetVersion string) error {
 	scriptPath, err := u.writeApplyScript()
 	if err != nil {
 		return err
@@ -315,8 +320,10 @@ func (u *updateManager) spawnMSIUpdater(msiPath string) error {
 		"-MsiPath", msiPath,
 		"-InstallRoot", installRootPath,
 		"-LogPath", logPath,
+		"-TargetVersion", targetVersion,
+		"-ResultPath", filepath.Join(u.updatesRoot, updateResultFile),
 	)
-	hideExec(cmd)
+	detachFromJob(cmd)
 	cmd.Dir = u.updatesRoot
 	if err := cmd.Start(); err != nil {
 		return err
@@ -334,6 +341,11 @@ func (u *updateManager) spawnMSIUpdater(msiPath string) error {
 		}
 		msg := msiUpdaterErrorMessage(code, logPath)
 		u.appendUpdateLog(fmt.Sprintf("MSI updater exited with %d: %s", code, msg))
+		// This tray saw the failure itself and reports it below; the next start must not notify again.
+		if r, err := readUpdateResult(u.updatesRoot); err == nil && r != nil {
+			r.Notified = true
+			writeUpdateResult(u.updatesRoot, r)
+		}
 		u.setState(func(s *updateSnapshot) {
 			s.Applying = false
 			s.Phase = ""
@@ -412,7 +424,17 @@ func (u *updateManager) startUpdateNow() bool {
 	return true
 }
 
+func (u *updateManager) checkBackground() updateSnapshot {
+	u.runMu.Lock()
+	defer u.runMu.Unlock()
+	return u.checkWith(true, true)
+}
+
 func (u *updateManager) check(apply bool) updateSnapshot {
+	return u.checkWith(apply, false)
+}
+
+func (u *updateManager) checkWith(apply, background bool) updateSnapshot {
 	now := time.Now()
 	u.setState(func(s *updateSnapshot) {
 		s.LastCheckAt = &now
@@ -459,6 +481,10 @@ func (u *updateManager) check(apply bool) updateSnapshot {
 	})
 	u.appendUpdateLog(fmt.Sprintf("update available: %s -> %s", u.localVersion, manifest.Version))
 
+	if apply && background && u.failedVersion != "" && u.failedVersion == manifest.Version {
+		u.appendUpdateLog("skip automatic retry of " + manifest.Version + " (last attempt rolled back)")
+		apply = false
+	}
 	if !apply {
 		return u.snapshot()
 	}
@@ -495,7 +521,8 @@ func (u *updateManager) check(apply bool) updateSnapshot {
 		s.Phase = "awaiting_admin"
 	})
 	u.appendUpdateLog("spawning MSI updater for " + dest)
-	if err := u.spawnMSIUpdater(dest); err != nil {
+	_ = os.Remove(filepath.Join(u.updatesRoot, updateResultFile))
+	if err := u.spawnMSIUpdater(dest, manifest.Version); err != nil {
 		u.setState(func(s *updateSnapshot) {
 			s.Applying = false
 			s.Phase = ""
@@ -527,7 +554,7 @@ func (u *updateManager) scheduleBackgroundChecks(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				u.Check(true)
+				u.checkBackground()
 				timer.Reset(updateCheckInterval())
 			}
 		}
@@ -570,4 +597,11 @@ func mergeUpdateHealth(payload map[string]any) {
 	if snap.LastError != "" {
 		payload["update_error"] = snap.LastError
 	}
+	if snap.UpdatedFrom != "" {
+		payload["updated_from"] = snap.UpdatedFrom
+	}
+	if snap.LastResult != nil {
+		payload["update_result"] = snap.LastResult
+	}
+	payload["engine_preparing"] = enginePreparing.Load()
 }

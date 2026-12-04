@@ -13,6 +13,12 @@ def _behind_go_proxy() -> bool:
 
 def _msi_engine_python() -> Path | None:
     """Go MSI 설치 시 engine venv Python (서비스에서 pick 대화상자 실행용)."""
+    # 1.7.56+: engine.zip 을 %LOCALAPPDATA%\ItMatZipAgent\engine 에 풀어 쓴다 (Go 가 경로를 넘김).
+    engine = os.environ.get("ITMATZIP_ENGINE_ROOT", "").strip()
+    if engine:
+        candidate = Path(engine) / "python.exe"
+        if candidate.is_file():
+            return candidate
     root = os.environ.get("ITMATZIP_AGENT_INSTALL_ROOT", "").strip()
     if not root:
         return None

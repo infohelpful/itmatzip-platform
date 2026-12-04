@@ -128,7 +128,19 @@ func runTrayWithOptions(port int) error {
 	hub := newHub()
 	mgr := newWorkerManager(hub, grpcAddr)
 
+	// Unpack the bundled engine (only after an engine change) while the HTTP server already answers,
+	// so the page sees the new version right away and /health reports engine_preparing meanwhile.
+	engineReady := make(chan struct{})
 	go func() {
+		defer close(engineReady)
+		enginePreparing.Store(true)
+		defer enginePreparing.Store(false)
+		prepareBundledEngine()
+	}()
+	notifyUpdateOutcome()
+
+	go func() {
+		<-engineReady
 		if err := mgr.startGRPCWorker(ctx); err != nil {
 			log.Printf("warning: grpc python worker failed to start: %v", err)
 		} else {
@@ -141,6 +153,7 @@ func runTrayWithOptions(port int) error {
 
 	sidecar := newFastAPISidecar(defaultFastAPIPort)
 	go func() {
+		<-engineReady
 		time.Sleep(2 * time.Second)
 		startFastAPISidecarWithRetry(ctx, sidecar, mgr)
 		for !sidecar.IsReady() {

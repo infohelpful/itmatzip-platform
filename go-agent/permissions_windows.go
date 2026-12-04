@@ -124,10 +124,10 @@ func ensureDirWritable(dir string) {
 }
 
 func ensureEngineSitePackagesWritable() {
-	if installRootPath == "" {
+	if engineRootPath == "" {
 		return
 	}
-	siteDir := filepath.Join(installRootPath, "engine", "Lib", "site-packages")
+	siteDir := filepath.Join(engineRootPath, "Lib", "site-packages")
 	if _, err := os.Stat(siteDir); err != nil {
 		return
 	}

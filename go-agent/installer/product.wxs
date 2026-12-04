@@ -2,7 +2,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <?define ProductName = "ItMatZip Agent" ?>
-  <?define ProductVersion = "1.7.55.0" ?>
+  <?define ProductVersion = "1.7.56.0" ?>
   <?define Manufacturer = "ItMatZip" ?>
   <?define UpgradeCode = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890" ?>
 
@@ -93,17 +93,6 @@
                   Impersonate="no"
                   Return="ignore" />
 
-    <CustomAction Id="SetGrantEngineSitePackagesPermissions"
-                  Property="GrantEngineSitePackagesPermissions"
-                  Value="&quot;[System64Folder]icacls.exe&quot; &quot;[INSTALLFOLDER]engine\Lib\site-packages&quot; /grant *S-1-5-32-545:(OI)(CI)M /Q"
-                  Execute="immediate" />
-    <CustomAction Id="GrantEngineSitePackagesPermissions"
-                  BinaryKey="WixCA"
-                  DllEntry="WixQuietExec64"
-                  Execute="deferred"
-                  Impersonate="no"
-                  Return="ignore" />
-
     <!-- commit (end of the transaction): with afterInstallExecute the old product is removed after our
          files are installed, and the old package (<= 1.7.51) unregisters the autostart while it is
          removed. Registering at commit time runs after that removal, so the autostart survives.
@@ -164,9 +153,9 @@
       <Custom Action="StopTrayOnUpgrade" Before="InstallValidate">NOT REMOVE</Custom>
       <Custom Action="SetGrantDataFolderPermissions" Before="GrantDataFolderPermissions">NOT REMOVE</Custom>
       <Custom Action="GrantDataFolderPermissions" After="InstallFiles">NOT REMOVE</Custom>
-      <Custom Action="SetGrantEngineSitePackagesPermissions" Before="GrantEngineSitePackagesPermissions">NOT REMOVE</Custom>
-      <Custom Action="GrantEngineSitePackagesPermissions" After="GrantDataFolderPermissions">NOT REMOVE</Custom>
-      <Custom Action="RegisterTrayAutostart" After="GrantEngineSitePackagesPermissions">NOT REMOVE</Custom>
+      <!-- The engine is no longer installed as files (engine.zip, unpacked by the tray into the user's
+           LocalAppData), so there is no engine site-packages folder to open up for Users any more. -->
+      <Custom Action="RegisterTrayAutostart" After="GrantDataFolderPermissions">NOT REMOVE</Custom>
       <Custom Action="StartTrayIcon" After="RegisterTrayAutostart">NOT REMOVE</Custom>
       <!-- Not while being removed as the old product of an upgrade: the new version is already installed
            and running then, and its autostart must stay registered. -->

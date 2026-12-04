@@ -19,7 +19,9 @@ func initJobObject() {
 	}
 
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	// BREAKAWAY_OK: children started with CREATE_BREAKAWAY_FROM_JOB (the MSI updater script) leave the
+	// job and survive the tray; every other child is still killed with it.
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 
 	_, err = windows.SetInformationJobObject(
 		job,

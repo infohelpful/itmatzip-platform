@@ -157,7 +157,7 @@ func newAICommand(name string, args ...string) (*exec.Cmd, error) {
 }
 
 func mcpServerCommand() (string, []string, error) {
-	python := filepath.Join(installRootPath, "engine", "python.exe")
+	python := filepath.Join(engineRootPath, "python.exe")
 	script := filepath.Join(installRootPath, "agent", "mcp_server.py")
 	agentDir := filepath.Join(installRootPath, "agent")
 	if _, err := os.Stat(python); err != nil {

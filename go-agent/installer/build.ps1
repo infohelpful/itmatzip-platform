@@ -115,18 +115,42 @@ Rebuild with: powershell -File installer\build.ps1 -UseEmbeddable
     }
     Write-Host "Using WiX from: $(Resolve-WixBin)" -ForegroundColor Cyan
 
-    $heatArgs = @(
-        "dir", $Staging,
-        "-cg", "StagingComponents",
-        "-dr", "INSTALLFOLDER",
-        "-var", "var.StagingDir",
-        "-srd",
-        "-sreg",
-        "-ag",
-        "-out", (Join-Path $OutDir "staging.wxs")
-    )
-    Write-Host "Harvesting staged files with heat.exe..." -ForegroundColor Cyan
-    Invoke-WixTool -Name "heat.exe" -ToolArgs $heatArgs
+    # The engine (~13,800 files) goes into the MSI as one engine.zip: Windows Installer costs, copies
+    # and registers each file separately, which made every update take 2-7 minutes. The tray unpacks
+    # it into LocalAppData (engine_extract.go) when engine.id changes. The folder is moved out of the
+    # staging tree only while heat harvests, so -ReuseEngineFrom keeps finding it afterwards.
+    $engineDir = Join-Path $Staging "engine"
+    $engineZip = Join-Path $Staging "engine.zip"
+    $engineId = Join-Path $Staging "engine.id"
+    $engineAside = Join-Path $OutDir "engine-aside"
+    Write-Host "Packing engine into engine.zip..." -ForegroundColor Cyan
+    Remove-Item -LiteralPath $engineZip, $engineId -Force -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($engineDir, $engineZip, [IO.Compression.CompressionLevel]::Optimal, $false)
+    $zipHash = (Get-FileHash -LiteralPath $engineZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath $engineId -Value $zipHash -Encoding ascii -NoNewline
+    Write-Host ("engine.zip: {0:N0} bytes, id {1}" -f (Get-Item $engineZip).Length, $zipHash) -ForegroundColor Green
+    if (Test-Path $engineAside) { Remove-Item -LiteralPath $engineAside -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $engineAside | Out-Null
+    Move-Item -LiteralPath $engineDir -Destination (Join-Path $engineAside "engine")
+    try {
+        $heatArgs = @(
+            "dir", $Staging,
+            "-cg", "StagingComponents",
+            "-dr", "INSTALLFOLDER",
+            "-var", "var.StagingDir",
+            "-srd",
+            "-sreg",
+            "-ag",
+            "-out", (Join-Path $OutDir "staging.wxs")
+        )
+        Write-Host "Harvesting staged files with heat.exe..." -ForegroundColor Cyan
+        Invoke-WixTool -Name "heat.exe" -ToolArgs $heatArgs
+    }
+    finally {
+        Move-Item -LiteralPath (Join-Path $engineAside "engine") -Destination $engineDir
+        Remove-Item -LiteralPath $engineAside -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     Write-Host "Compiling WiX source..." -ForegroundColor Cyan
     $productWxs = Join-Path $InstallerDir "product.wxs"
