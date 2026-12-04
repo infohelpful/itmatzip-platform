@@ -2,7 +2,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <?define ProductName = "ItMatZip Agent" ?>
-  <?define ProductVersion = "1.7.54.0" ?>
+  <?define ProductVersion = "1.7.55.0" ?>
   <?define Manufacturer = "ItMatZip" ?>
   <?define UpgradeCode = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890" ?>
 
@@ -66,6 +66,19 @@
                        Value="[BINFOLDER]"
                        KeyPath="yes" />
       </Component>
+      <!-- Tray autostart written by Windows Installer itself, so it does not depend on a custom action.
+           On some PCs msiexec cannot start its custom action server ("Failed to create Custom Action
+           Server. Error 5"): every custom action fails there, and RegisterTrayAutostart with
+           Return="check" rolled back every update from 1.7.52 to 1.7.54 on such a PC (stuck at 1.7.51).
+           Same value name and command line as setTrayRunKey in tray_windows.go. -->
+      <Component Id="TrayAutostartRunKey" Guid="CA0E2079-6C81-48B2-B240-0D66F3EA9209" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKLM"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="ItMatZipAgentTray"
+                       Type="string"
+                       Value="&quot;[INSTALLFOLDER]itmatzip-agent.exe&quot; --tray"
+                       KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <!-- WixQuietExec64: cmd.exe /c 없이 콘솔 창 없이 icacls 실행 -->
@@ -93,13 +106,15 @@
 
     <!-- commit (end of the transaction): with afterInstallExecute the old product is removed after our
          files are installed, and the old package (<= 1.7.51) unregisters the autostart while it is
-         removed. Registering at commit time runs after that removal, so the autostart survives. -->
+         removed. Registering at commit time runs after that removal, so the autostart survives.
+         Return="ignore": the TrayAutostartRunKey component already writes the HKLM Run value, so a PC
+         whose custom action server cannot start must not fail (and roll back) the whole update here. -->
     <CustomAction Id="RegisterTrayAutostart"
                   Directory="INSTALLFOLDER"
                   ExeCommand="&quot;[INSTALLFOLDER]itmatzip-agent.exe&quot; --install"
                   Execute="commit"
                   Impersonate="no"
-                  Return="check" />
+                  Return="ignore" />
 
     <CustomAction Id="StartTrayIcon"
                   Directory="INSTALLFOLDER"
