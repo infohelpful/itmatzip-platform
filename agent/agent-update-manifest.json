@@ -1,11 +1,11 @@
 {
-    "version":  "1.7.57",
+    "version":  "1.7.58",
     "published_at":  "2026-12-04",
     "package_type":  "msi",
-    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.57/itmatzip-agent.msi",
-    "sha256":  "857562f7a4321a6c4f8c771e0d8dbf780d8254ad1a47145e55f52f8cf7299a73",
+    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.58/itmatzip-agent.msi",
+    "sha256":  "3ec2b08142e65532435a8f3b43b5c524a1c601745e8bdd71dea1337afd885833",
     "mandatory":  false,
-    "release_notes":  "업데이트 속도 대폭 개선(엔진을 압축 파일 하나로), 업데이트 성공·실패 알림, 엔진 위치 변경 시 AI MCP 자동 재등록",
-    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.57/itmatzip-agent.msi",
-    "msi_sha256":  "857562f7a4321a6c4f8c771e0d8dbf780d8254ad1a47145e55f52f8cf7299a73"
+    "release_notes":  "업데이트 후 옛 트레이가 남아 'AI 서비스 시작 중'에서 멈추던 문제 수정, 업데이트 속도 개선(엔진 압축 파일), 업데이트 결과 알림",
+    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.58/itmatzip-agent.msi",
+    "msi_sha256":  "3ec2b08142e65532435a8f3b43b5c524a1c601745e8bdd71dea1337afd885833"
 }
