@@ -1,11 +1,11 @@
 {
-    "version":  "1.7.54",
-    "published_at":  "2026-11-29",
+    "version":  "1.7.55",
+    "published_at":  "2026-12-04",
     "package_type":  "msi",
-    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.54/itmatzip-agent.msi",
-    "sha256":  "3f3211c820b0ea611626d46a3042632bd16f617ec5bb7acb4ff43df323b18ac6",
+    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.55/itmatzip-agent.msi",
+    "sha256":  "3aa3832219c8851855a12580d65062f334f4dcae2faaa9fe05a4042496d1f2fb",
     "mandatory":  false,
-    "release_notes":  "AutoSubtitle 텍스트 오버레이(단어칩 연결·내보내기), 캡슐 자막 줄바꿈(최대 너비 80%), 자막 위치 슬라이더",
-    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.54/itmatzip-agent.msi",
-    "msi_sha256":  "3f3211c820b0ea611626d46a3042632bd16f617ec5bb7acb4ff43df323b18ac6"
+    "release_notes":  "설치 보조 프로그램이 막힌 PC에서도 업데이트가 끝나도록 수정 (1.7.51에서 업데이트가 계속 실패하던 문제)",
+    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.55/itmatzip-agent.msi",
+    "msi_sha256":  "3aa3832219c8851855a12580d65062f334f4dcae2faaa9fe05a4042496d1f2fb"
 }
