@@ -109,6 +109,18 @@ func runTrayWithOptions(port int) error {
 	if err != nil {
 		return fmt.Errorf("tray mutex: %w", err)
 	}
+	if !ok && replaceOlderTray(port) {
+		windows.CloseHandle(mutex)
+		for i := 0; i < 20 && !ok; i++ {
+			time.Sleep(500 * time.Millisecond)
+			if mutex, ok, err = acquireTraySingleInstance(); err != nil {
+				return fmt.Errorf("tray mutex: %w", err)
+			}
+			if !ok {
+				windows.CloseHandle(mutex)
+			}
+		}
+	}
 	if !ok {
 		log.Print("tray already running, exiting")
 		return nil
