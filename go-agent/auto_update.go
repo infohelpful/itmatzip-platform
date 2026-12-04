@@ -326,7 +326,15 @@ func (u *updateManager) spawnMSIUpdater(msiPath, targetVersion string) error {
 	detachFromJob(cmd)
 	cmd.Dir = u.updatesRoot
 	if err := cmd.Start(); err != nil {
-		return err
+		// Breakaway is refused when an outer job (not ours) forbids it: start inside the job then.
+		// The update still installs; only the result record may be lost if the tray is stopped first.
+		u.appendUpdateLog("updater start outside the job failed, retrying inside it: " + err.Error())
+		cmd = exec.Command(cmd.Path, cmd.Args[1:]...)
+		hideExec(cmd)
+		cmd.Dir = u.updatesRoot
+		if err := cmd.Start(); err != nil {
+			return err
+		}
 	}
 	// On success msiexec replaces and restarts this agent, so normally this goroutine never sees the
 	// exit. If it does, the install did not happen: tell the page instead of leaving it waiting.
