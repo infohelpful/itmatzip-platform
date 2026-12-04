@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -460,3 +461,35 @@ async function refresh(){let d=await fetch('/api/agent/ai-mcp').then(r=>r.json()
 async function act(id,action){let m=document.querySelector('#msg');m.textContent=action==='install'?'설치 중입니다. 처음 설치는 필요한 프로그램(Node.js 등)까지 받느라 몇 분 걸릴 수 있습니다…':'처리 중…';try{let r=await fetch('/api/agent/ai-mcp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})}),d=await r.json();if(!r.ok)throw Error(d.error||'작업 실패');if(action==='login'){if(id==='antigravity'){m.textContent='Antigravity 창을 열었습니다. 그 창에서 로그인(Sign in)을 진행하세요. 끝나면 창을 닫아도 됩니다.'}else if(d.loginUrl){m.textContent='브라우저에서 로그인 페이지를 열었습니다. 로그인을 마치면 이 화면이 자동으로 바뀝니다. 브라우저가 안 열렸으면 ';let a=document.createElement('a');a.href=d.loginUrl;a.target='_blank';a.rel='noopener noreferrer';a.textContent='여기를 눌러 로그인하세요';a.style.color='#93c5fd';m.append(a)}else{m.textContent='이미 로그인되어 있습니다.'}await refresh();return}m.textContent=action==='install'?'설치를 완료했습니다.':'MCP 등록을 설치된 에이전트 경로로 갱신했습니다. AI 앱을 완전히 종료한 뒤 다시 켜세요.';await refresh()}catch(e){m.textContent=e.message}}
 refresh();setInterval(refresh,15000);
 </script></html>`
+
+// repairAIMCPAfterEngineMove re-registers the itmatzip MCP server in AI clients whose registration
+// still points at a previous engine location. 1.7.56 moved the engine from Program Files\...\engine
+// to LocalAppData, which left existing registrations pointing at a python.exe that no longer exists.
+// Runs once per engine location (the CLIs are slow to start), in the background.
+func repairAIMCPAfterEngineMove() {
+	if engineRootPath == "" || globalUpdateManager == nil {
+		return
+	}
+	marker := filepath.Join(globalUpdateManager.updatesRoot, "mcp-engine-root")
+	if readTrimmed(marker) == engineRootPath {
+		return
+	}
+	go func() {
+		ok := true
+		for _, id := range []string{"claude", "codex", "antigravity"} {
+			name := map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy"}[id]
+			if aiToolPath(name) == "" || !aiMCPConfigPresent(id) || aiMCPConfigMatches(id) {
+				continue
+			}
+			if err := configureAIMCP(id); err != nil {
+				ok = false
+				log.Printf("mcp: re-register %s for the new engine location failed: %v", id, err)
+				continue
+			}
+			log.Printf("mcp: re-registered %s for engine %s", id, engineRootPath)
+		}
+		if ok {
+			_ = os.WriteFile(marker, []byte(engineRootPath+"\n"), 0o644)
+		}
+	}()
+}

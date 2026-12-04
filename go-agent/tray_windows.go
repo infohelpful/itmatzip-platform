@@ -136,6 +136,7 @@ func runTrayWithOptions(port int) error {
 		enginePreparing.Store(true)
 		defer enginePreparing.Store(false)
 		prepareBundledEngine()
+		repairAIMCPAfterEngineMove()
 	}()
 	notifyUpdateOutcome()
 
