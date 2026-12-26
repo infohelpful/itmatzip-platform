@@ -244,6 +244,7 @@ function refresh() {
   $("job-card").hidden = step !== 2 || editor;
   $("step2").hidden = !editor;
   $("step3").hidden = step !== 3;
+  dodgeSideAds();
   for (const b of $("steps").children) {
     const n = Number(b.dataset.step);
     b.className = n === step ? "is-on" : step && n <= reach() ? "is-done" : "";
@@ -1980,8 +1981,32 @@ new ResizeObserver(() => {
   drawTimeline();
 }).observe(stage);
 new ResizeObserver(drawTimeline).observe(tl);
+/** 구글 자동 광고(양옆 세로 광고)는 화면 위에 떠서 넓은 편집 화면을 가린다. 광고는 그대로 두고 편집 화면이 비켜난다. */
+function dodgeSideAds() {
+  const main = document.querySelector(".mg-main");
+  const W = document.documentElement.clientWidth;
+  let [left, right] = [0, 0];
+  if (!$("step2").hidden) {
+    for (const ad of document.querySelectorAll('ins[data-side-rail-status="displayed"]')) {
+      const r = ad.getBoundingClientRect();
+      if (r.width < 1 || r.right <= 0 || r.left >= W) continue;
+      if (r.left + r.width / 2 < W / 2) left = Math.max(left, r.right + 14);
+      else right = Math.max(right, W - r.left + 14);
+    }
+  }
+  let css = "";
+  if (left || right) {
+    const room = W - Math.max(24, left) - Math.max(24, right);
+    const width = Math.min(1432, room);
+    const a = Math.max(24, left, Math.min((W - width) / 2, W - Math.max(24, right) - width));
+    css = `max-width:none;padding-left:${Math.round(a)}px;padding-right:${Math.round(W - a - width)}px`;
+  }
+  if (main.style.cssText.replace(/[\s;]/g, "") !== css.replace(/[\s;]/g, "")) main.style.cssText = css;
+}
+
 setInterval(() => {
   if (running() && st.step === 2) renderJob(); // 지난 시간
+  dodgeSideAds();
 }, 1000);
 document.addEventListener("itz:lang-change", () => {
   renderSide.key = renderJob.key = "";
