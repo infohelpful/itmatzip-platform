@@ -1,11 +1,11 @@
 {
-    "version":  "1.7.58",
-    "published_at":  "2026-12-04",
+    "version":  "1.7.59",
+    "published_at":  "2026-12-27",
     "package_type":  "msi",
-    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.58/itmatzip-agent.msi",
-    "sha256":  "3ec2b08142e65532435a8f3b43b5c524a1c601745e8bdd71dea1337afd885833",
+    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.59/itmatzip-agent.msi",
+    "sha256":  "c076dc5b612b3e2cf2e2417db1c18f56a29cb51769a3f7eb06ab20b22b19510c",
     "mandatory":  false,
-    "release_notes":  "업데이트 후 옛 트레이가 남아 'AI 서비스 시작 중'에서 멈추던 문제 수정, 업데이트 속도 개선(엔진 압축 파일), 업데이트 결과 알림",
-    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.58/itmatzip-agent.msi",
-    "msi_sha256":  "3ec2b08142e65532435a8f3b43b5c524a1c601745e8bdd71dea1337afd885833"
+    "release_notes":  "모션그래픽도구 개편(참고 영상 스타일로 장면 설계, 자료 자동 검색, 음원만 입력, 10분 이상 긴 영상과 이어하기, 장면별 수정), 새 PC에서 모션그래픽 설치가 실패하던 문제 수정",
+    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.59/itmatzip-agent.msi",
+    "msi_sha256":  "c076dc5b612b3e2cf2e2417db1c18f56a29cb51769a3f7eb06ab20b22b19510c"
 }
