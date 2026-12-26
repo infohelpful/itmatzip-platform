@@ -236,10 +236,8 @@ class SharedCut(unittest.TestCase):
             scenes = [{"id": f"s{i}", "source": "PRODUCT", "use": [["white", "black"][i % 2]], "need": None, "reason": ""} for i in range(4)]
 
             def cut(photo, dest):
-                if photo.stem == "white":
-                    raise ValueError("배경이 지워지지 않음")
-                return 900, 300
-            with mock.patch.object(mgp.mg, "project_dir", lambda pid: Path(tmp)), mock.patch.object(mgp.mgcut, "cut_any", cut), mock.patch.object(mgp, "_clean_cuts", lambda *a: set(a[-1])), \
+                return [] if photo.stem == "white" else [(dest, 900, 300)]
+            with mock.patch.object(mgp.mg, "project_dir", lambda pid: Path(tmp)), mock.patch.object(mgp.mgcut, "cut_ways", cut), mock.patch.object(mgp, "_clean_cuts", lambda *a: set(a[-1])), \
                     mock.patch.object(mgp, "_keep_web"), mock.patch.object(mgp.mgd, "_step"), mock.patch.dict(mgp.mgd._jobs, {"j": {}}):
                 mgp.cut_products("j", "p", "claude", scenes, items, last=True, needs=[{"ids": ["white", "black"], "scenes": [s["id"] for s in scenes]}])
             self.assertEqual({s["source"] for s in scenes}, {"PRODUCT"})

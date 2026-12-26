@@ -250,7 +250,7 @@ class Scenes(unittest.TestCase):
                 scene = {"id": "s1", "source": "PRODUCT", "use": ["u2"], "reason": ""}
                 items = copy.deepcopy(ITEMS)
                 with mock.patch.object(mg, "project_dir", return_value=assets.parent), mock.patch.object(mgp.mgcut, "is_ready", return_value=True), mock.patch.object(mgp.mgcut, "cut", side_effect=cut), \
-                     mock.patch.object(mgp, "_ask", return_value={"items": [{"id": "u2", "ok": clean}]}), mock.patch.dict(mgp.mgd._jobs, {"j": {}}), mock.patch.object(mgp.mgd, "_step"):
+                     mock.patch.object(mgp, "_ask", return_value={"items": [{"id": "u2-1", "ok": clean}]}), mock.patch.dict(mgp.mgd._jobs, {"j": {}}), mock.patch.object(mgp.mgd, "_step"):
                     mgp.cut_products("j", "p", "codex", [scene], items, last=True)
                 self.assertEqual(scene["source"], want)
                 self.assertEqual(items[scene["use"][0]]["alpha"], clean)
@@ -284,6 +284,41 @@ class Files(unittest.TestCase):
             mgr.probe(Path("a.txt"))
         with self.assertRaises(ValueError):
             mgr.folder_of("../../x")
+
+
+class HeroIsShown(unittest.TestCase):
+    """2026-12-27: 참고 영상은 45% 가 제품 실물인데 램 이야기에 램이 한 번도 안 나왔다."""
+    def test_plan_without_the_main_thing_is_sent_back(self):
+        drawn = [{"source": "GRAPHIC", "sec": 0, "end": 8}, {"source": "PHOTO", "sec": 8, "end": 10}]
+        self.assertIn("45%", mgp.lacks_hero(drawn, {"sourceMix": {"product": 0.45}}))
+        self.assertEqual(mgp.lacks_hero(drawn, {"sourceMix": {"product": 0.05}}), "")
+        self.assertEqual(mgp.lacks_hero([*drawn, {"source": "PRODUCT", "sec": 10, "end": 14}], {"sourceMix": {"product": 0.445}}), "")
+
+    def test_photo_of_the_main_thing_is_kept_when_its_background_stays(self):
+        items = {"w1": {"kind": "photo", "alpha": False}}
+        s = {"source": "PRODUCT", "use": ["w1"], "need": None, "idea": "램이 한계에 닿는다", "reason": "주인공", "fallback": {"source": "GRAPHIC", "idea": "네모 상자"}}
+        self.assertEqual(mgp.settle_sources([s], items), 0)
+        self.assertEqual((s["source"], s["use"], s["idea"]), ("PHOTO", ["w1"], "램이 한계에 닿는다"))
+
+    def test_same_material_with_another_query_is_searched_once(self):
+        scene = lambda i, what, query: {"id": i, "source": "PRODUCT", "idea": "x", "sec": 0, "end": 3, "need": {"kind": "cutout", "what": what, "query": query}}  # noqa: E731
+        needs = mgp.mgf.collect_needs([scene("s1", "램 모듈 한 개", "DDR memory module"), scene("s2", "램 모듈 한 개", "DDR desktop memory module"), scene("s3", "그래픽카드", "graphics card")], lambda s: "말")
+        self.assertEqual([n["scenes"] for n in needs], [["s1", "s2"], ["s3"]])
+
+
+class MadeUpSizes(unittest.TestCase):
+    def test_sizes_nobody_said_are_refused(self):
+        """2026-12-27: 대사에 없는 32GB 와 「0.00GB」 막대가 화면에 나왔다."""
+        said = "512MB는 그보다 약 13만 배 큰 용량 / 램이 약 4KB / 다음 1GB는"
+        bad = {"elements": [{"id": "n", "type": "number", "value": 0, "suffix": "GB", "moves": [{"to": {"value": 32}}]},
+                            {"id": "b", "type": "bars", "items": [{"label": "당시", "value": 0.004, "unit": "GB"}, {"label": "요즘", "value": 32, "unit": "GB"}]}]}
+        found = " ".join(mgp.made_up_sizes(bad, said))
+        self.assertIn("n: 32GB", found)
+        self.assertIn("화면에 0GB", found)
+        good = {"elements": [{"id": "b", "type": "bars", "items": [{"label": "512MB", "value": 0.5, "unit": "GB"}, {"label": "1GB", "value": 1, "unit": "GB"}]},
+                             {"id": "t", "type": "text", "text": "4KB → 512MB"}, {"id": "n", "type": "number", "value": 1, "suffix": "배", "moves": [{"to": {"value": 131072}}]}]}
+        self.assertEqual(mgp.made_up_sizes(good, said), [])
+        self.assertEqual(mgp.made_up_sizes({"elements": [{"id": "t", "type": "text", "text": "24GB"}, {"id": "u", "type": "label", "text": "한 칸 = 1KB"}]}, "램이 24기가입니다"), [])
 
 
 if __name__ == "__main__":

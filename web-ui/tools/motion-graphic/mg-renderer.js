@@ -5,7 +5,7 @@
  *  - full(FULL 장면)은 그 위에 원본 해상도 좌표로 그리고 CSS scale 로 화면에 맞춘다
  */
 import { composeFrame, UNITLESS } from "./mg-core.js?v=8";
-import { composeV3, drawCanvas } from "./mg3-core.js?v=4";
+import { composeV3, drawCanvas } from "./mg3-core.js?v=5";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SVG_TAGS = new Set(["svg", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon", "g", "defs", "linearGradient", "stop"]);

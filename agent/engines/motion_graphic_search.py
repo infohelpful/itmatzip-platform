@@ -33,10 +33,13 @@ _KIND = {"video": "영상", "photo": "사진", "cutout": "배경이 투명한 �
 def collect_needs(scenes: list[dict[str, Any]], lines: Callable[[dict[str, Any]], str]) -> list[dict[str, Any]]:
     """장면들의 need → 찾을 자료 목록. 같은 자료를 여러 장면이 바라면 하나로 묶는다."""
     out: dict[str, dict[str, Any]] = {}
+    same: dict[str, str] = {}
     for s in scenes:
         need = s.get("need") or {"kind": "", "what": s["idea"][:100], "query": ""}
         kind = "video" if s["source"] == "VIDEO" or need["kind"] == "video" else "cutout" if s["source"] == "PRODUCT" or need["kind"] == "cutout" else "photo"
-        key = kind + re.sub(r"\W+", "", (need["query"] or need["what"]).lower())
+        names = [kind + re.sub(r"\W+", "", x.lower()) for x in (need["query"], need["what"]) if x]
+        key = next((same[n] for n in names if n in same), names[0])  # 검색어나 설명 가운데 하나만 같아도 같은 자료다
+        same.update({n: key for n in names})
         row = out.setdefault(key, {"kind": kind, "what": need["what"] or s["idea"][:100], "query": need["query"], "scenes": [], "lines": [], "sec": 0.0})
         row["scenes"].append(s["id"])
         row["lines"].append(lines(s))
@@ -50,10 +53,15 @@ def shared(n: dict[str, Any]) -> bool:
     return len(n.get("scenes") or []) >= SHARED
 
 
-def search_prompt(part: list[dict[str, Any]], subject: str) -> str:
-    rows = [f"[{n['n']}] {_KIND[n['kind']]}: {n['what']}" + (f" ★ 장면 {len(n['scenes'])}개가 함께 씁니다" if shared(n) else "") + (f" (검색어 예: {n['query']})" if n["query"] else "") + f"\n    이 말에 씁니다: 「{' / '.join(n['lines'])[:300]}」" for n in part]
+def search_prompt(part: list[dict[str, Any]], subject: str, again: bool = False) -> str:
+    rows = [f"[{n['n']}] {_KIND[n['kind']]}: {n['what']}" + (f" ★ 장면 {len(n['scenes'])}개가 함께 씁니다" if shared(n) else "") + (f" (검색어 예: {n['query']})" if n["query"] else "") + f"\n    이 말에 씁니다: 「{' / '.join(n['lines'])[:300]}」" + (f"\n    지난번에 못 찾은 까닭: {n['why'][:200]}" if again and n.get("why") else "") for n in part]
+    retry = """
+한 번 찾았지만 쓸 것을 못 구한 자료입니다. 이번에는 **같은 종류의 흔한 물건**으로 넓혀 찾으세요.
+- 색, 각도, 배치, 부품, 정확한 상표 조건은 버립니다. 대사가 말한 종류와 시대만 맞으면 됩니다. 여러 물건이 함께 있어야 하는 조건이면 가장 중요한 하나만 찾습니다.
+- 그 물건의 흔한 영어 이름, 대표 모델 이름, Commons 분류 이름으로 바꿔 찾습니다 (예: smart speaker → Amazon Echo, Google Home / old desktop PC → Dell Dimension, HP Pavilion / RAM → DDR2 SDRAM DIMM).
+""" if again else ""
     return f"""영상에 쓸 자료를 웹에서 찾으세요. 영상의 주인공: {subject}. {_NOTE}
-
+{retry}
 아래 사이트의 자료만 받을 수 있습니다. 다른 사이트의 주소는 버려집니다.
 - Wikimedia Commons: https://commons.wikimedia.org/wiki/File:... (파일 하나의 페이지. 분류나 문서 주소가 아님)
 - NASA: https://images.nasa.gov/details/...
@@ -64,6 +72,7 @@ def search_prompt(part: list[dict[str, Any]], subject: str) -> str:
 - 상업적 이용과 편집이 되는 것만 (퍼블릭 도메인, CC0, CC BY, CC BY-SA). NC 나 ND 가 붙은 것은 안 됩니다.
 - 대상, 모델, 시대가 정확히 맞는 것을 먼저 적습니다. 이름만 같은 다른 것은 적지 마세요.
 - 화면을 가득 채울 것이므로 크고 선명한 가로 그림이 좋습니다.
+- 「배경이 투명한 제품 그림」은 PNG 를 먼저 찾고, 없으면 흰색이나 한 가지 색 배경에 제품 하나만 놓고 찍은 사진을 적습니다 (배경을 지워서 씁니다).
 - 자료마다 3~5개. 영상은 움직임이 잘 보이는 짧은 것 2~3개와, 못 구할 때 쓸 사진 1~2개를 함께 적습니다.
 - ★ 자료는 서로 다른 제품이나 각도로 5~6개. 종류와 세대만 맞으면 색이나 겉모습은 달라도 됩니다.
 - 정말 없으면 pages 를 비워 두세요.
@@ -174,8 +183,9 @@ def judge_prompt(part: list[dict[str, Any]], subject: str) -> str:
 
 제목이나 설명으로 고르지 말고 눈에 보이는 것으로 판단하세요. 시청자가 대사를 들으며 이 그림을 보면 "저게 그거구나" 하고 맞게 이해해야 합니다.
 후보마다 네 가지를 봅니다.
-- subject: 필요한 대상이 맞고 한눈에 알아볼 수 있는가 (이름만 같은 다른 것, 다른 모델, 관련만 있는 것은 false)
-- era: 시대와 세대가 맞는가 (시대가 상관없으면 true)
+- subject: 대사를 들으며 볼 때 그 물건으로 알아볼 수 있는가. 「필요한 것」에 적힌 색·각도·배치·보여야 할 부품 같은 곁가지는 달라도 true 입니다. 대사가 종류만 말하면(스마트 스피커, 일반 PC) 그 종류의 아무 제품이나 true, 대사가 모델이나 인물 이름을 말하면 바로 그것이어야 true 입니다. 이름만 같은 다른 것, 관련만 있는 것은 false
+  라벨에 적힌 용량·규격·상표가 대사의 수치와 달라도, 한 그림에 앞뒤 면이나 두 개가 함께 있어도 true
+- era: 대사가 말한 시대와 세대가 맞는가 (시대가 상관없거나 몇 년 차이로 겉모습이 같으면 true)
 - clean: 워터마크, 채널 로고, 큰 글자, 자막이 없는가 (기기나 물건에 원래 적힌 글자는 괜찮음)
 - sharp: 화면 가득 키워도 괜찮은 화질인가 (오래된 기록 자료는 조금 흐려도 true)
 ★ 표시가 있는 것은 여러 장면이 돌려 쓸 자료입니다. 제품의 종류와 세대만 맞으면 색, 상표, 겉모습(방열판이 있고 없음 등)이 달라도 subject 는 true 입니다.
@@ -224,7 +234,7 @@ def register(assets_dir: Path, n: dict[str, Any], c: dict[str, Any], row: dict[s
         start = c["shots"][k - 1][0]
         path = web / f"{stem}_{round(start)}.mp4"
         info = mga.cut_clip(c["path"], path, start, min(20.0, max(4.0, n["sec"] + 0.6)))
-        item.update(w=info["w"], h=info["h"], seconds=round(info["sec"], 2))
+        item.update(w=info["w"], h=info["h"], seconds=round(info["sec"], 2), box=mga.inside_crop(item["box"], info.get("crop")))
     else:
         path = web / (stem + Path(c["path"]).suffix)
         shutil.copyfile(c["path"], path)
@@ -244,13 +254,16 @@ def find(needs: list[dict[str, Any]], subject: str, assets_dir: Path, work: Path
     for i, n in enumerate(needs, start=1):
         n.update(n=i, ids=[], found=[], got=[], dropped=[], why="")
     out: dict[str, dict[str, Any]] = {}
-    try:
-        tell(f"자료 {len(needs)}개를 웹에서 찾는 중")
-        parts = [needs[i:i + PER_CALL] for i in range(0, len(needs), PER_CALL)]
+    pages_seen: dict[int, set[str]] = {}
+
+    def sweep(rows: list[dict[str, Any]], again: bool) -> None:
+        """찾기 → 이용 조건 확인 → 받기 → 보고 고르기 한 바퀴."""
+        tell(f"못 찾은 자료 {len(rows)}개를 넓혀서 다시 찾는 중" if again else f"자료 {len(rows)}개를 웹에서 찾는 중")
+        parts = [rows[i:i + PER_CALL] for i in range(0, len(rows), PER_CALL)]
 
         def seek(part: list[dict[str, Any]]) -> dict[str, Any]:
             try:
-                return ask_web(search_prompt(part, subject))
+                return ask_web(search_prompt(part, subject, again))
             except (RuntimeError, OSError) as exc:  # 검색이 안 되면 자료 사이트에서 직접 찾는다. 한도·로그인 문제면 멈춘다
                 if isinstance(exc, InterruptedError) or mai.classify_failure(str(exc)) != "error":
                     raise
@@ -260,19 +273,21 @@ def find(needs: list[dict[str, Any]], subject: str, assets_dir: Path, work: Path
         if stop():
             raise InterruptedError
         tell("이용 조건을 확인하는 중")
-        _candidates(needs, answers, skip or set())
+        _candidates(rows, answers, (skip or set()) | {p for n in rows for p in pages_seen.get(n["n"], set())})
         done = [0]
 
         def fetch(n: dict[str, Any]) -> None:
             if not stop():
                 _download(n, folder)
             done[0] += 1
-            tell(f"내려받는 중 {done[0]}/{len(needs)}")
+            tell(f"내려받는 중 {done[0]}/{len(rows)}")
         with ThreadPoolExecutor(3) as pool:
-            list(pool.map(fetch, needs))
+            list(pool.map(fetch, rows))
         if stop():
             raise InterruptedError
-        ready = [n for n in needs if n["got"]]
+        for n in rows:
+            pages_seen.setdefault(n["n"], set()).update(c["page"] for c in n["got"])
+        ready = [n for n in rows if n["got"]]
         tell(f"받은 자료 {sum(len(n['got']) for n in ready)}개를 보고 고르는 중")
         looks = [ready[i:i + 3] for i in range(0, len(ready), 3)]
 
@@ -290,9 +305,20 @@ def find(needs: list[dict[str, Any]], subject: str, assets_dir: Path, work: Path
                         out[mid] = item
                         n["ids"].append(mid)
                     n["why"] = "" if n["ids"] else "; ".join(str((said.get(c["id"]) or {}).get("why") or "") for c in n["got"])[:300]
-        for n in needs:
+        for n in rows:
             if not n["ids"] and not n["why"]:
                 n["why"] = "쓸 수 있는 후보를 찾지 못했습니다" + (f" ({n['dropped'][0][-60:]})" if n["dropped"] else "")
+    try:
+        sweep(needs, False)
+        rest = [n for n in needs if not n["ids"]]
+        if rest:
+            try:
+                sweep(rest, True)
+            except InterruptedError:
+                raise
+            except (RuntimeError, OSError) as exc:  # 다시 찾다가 막혀도 첫 바퀴에서 찾은 것은 쓴다. 한도·로그인 문제면 멈춘다 (이어서 할 수 있게)
+                if mai.classify_failure(str(exc)) != "error":
+                    raise
         return out
     finally:
         shutil.rmtree(folder, ignore_errors=True)

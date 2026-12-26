@@ -120,14 +120,73 @@ def cut_plain(photo: Path, dest: Path, loose: int = 34) -> tuple[int, int]:
     return _save(out, dest)
 
 
-def cut_any(photo: Path, dest: Path) -> tuple[int, int]:
-    """엔진이 있으면 엔진으로, 없거나 실패하면 단색 배경만 지운다."""
+def cut_even(photo: Path, dest: Path) -> tuple[int, int]:
+    """무늬 있는 천이나 책상처럼 색은 비슷하지만 밝기가 고르지 않은 배경을 엔진 없이 지운다. 여러 색이면 ValueError.
+    밝기보다 색조를 보고, 둘레와 이어진 곳만 지운다. 제품까지 지운 결과는 부르는 쪽에서 AI 가 보고 거른다."""
+    with Image.open(photo) as im:
+        im = im.convert("RGB")
+    im.thumbnail((LONG_SIDE, LONG_SIDE), Image.LANCZOS)
+    k = max(1.0, max(im.size) / 800)
+    small = im.resize((max(8, round(im.width / k)), max(8, round(im.height / k))), Image.BOX).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.GaussianBlur(1.5))
+    w, h = small.size
+    edge = max(3, min(w, h) // 50)
+    rim = Image.new("L", (w, h), 255)
+    ImageDraw.Draw(rim).rectangle((edge, edge, w - edge - 1, h - edge - 1), fill=0)
+
+    def level(channel: Image.Image, share: float) -> int:
+        hist, seen = channel.histogram(rim), 0
+        total = sum(hist)
+        for v, count in enumerate(hist):
+            seen += count
+            if seen >= total * share:
+                return v
+        return 255
+
+    def between(channel: Image.Image, low: float, high: float) -> Image.Image:
+        return channel.point(lambda v: 255 if low <= v <= high else 0)
+    light, *tones = small.convert("YCbCr").split()
+    low, high = level(light, 0.03), level(light, 0.97)
+    if high - low > 95:
+        raise ValueError("배경의 밝기가 고르지 않음")
+    like = between(light, low * 0.72 - 6, high + 18)
+    sharp = im.resize((w, h), Image.BOX).convert("YCbCr").split()
+    rest = between(sharp[0], low * 0.45, 255)  # 제품에 바짝 붙어 남는 배경 테두리와 그림자
+    for tone, raw in zip(tones, sharp[1:]):
+        a, b = level(tone, 0.04), level(tone, 0.96)
+        rest = ImageChops.darker(rest, between(raw, a - 14, b + 14))
+        if b - a > 30:
+            raise ValueError("배경 색이 여러 가지임")
+        like = ImageChops.darker(like, between(tone, a - 5, b + 5))
+    field = Image.new("L", (w + 2, h + 2), 255)
+    field.paste(like.filter(ImageFilter.MinFilter(3)), (1, 1))
+    ImageDraw.floodfill(field, (0, 0), 128)
+    outside = field.crop((1, 1, w + 1, h + 1)).point(lambda v: 255 if v == 128 else 0).filter(ImageFilter.MaxFilter(3))
+    if sum(outside.histogram(rim)[200:]) < sum(rim.histogram()[200:]) * 0.9:
+        raise ValueError("제품이 사진 가장자리에 닿아 있음")
+    for _ in range(12):  # 바깥에서 안쪽으로 이어진 테두리만 한 겹씩 벗긴다. 제품 안의 비슷한 색은 남는다
+        outside = ImageChops.lighter(outside, ImageChops.darker(outside.filter(ImageFilter.MaxFilter(3)), rest))
+    solid = ImageChops.invert(outside).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.MinFilter(3))
+    alpha = solid.resize(im.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: max(0, min(255, (v - 128) * 3 + 128)))
+    out = im.convert("RGBA")
+    out.putalpha(_main_parts(alpha))
+    return _save(out, dest)
+
+
+def cut_ways(photo: Path, dest: Path) -> list[tuple[Path, int, int]]:
+    """배경을 지운 후보들 [(파일, 너비, 높이)]. 엔진이 있으면 그 결과 하나, 없거나 실패하면 손쉬운 두 방법의 결과를 모두 준다."""
     if is_ready():
         try:
-            return cut(photo, dest)
+            return [(dest, *cut(photo, dest))]
         except (RuntimeError, ValueError, OSError):
             pass
-    return cut_plain(photo, dest)
+    out = []
+    for way, tail in ((cut_plain, ""), (cut_even, "_b")):
+        path = dest.with_name(dest.stem + tail + dest.suffix)
+        try:
+            out.append((path, *way(photo, path)))
+        except (ValueError, OSError):
+            continue
+    return out
 
 
 def cut(photo: Path, dest: Path) -> tuple[int, int]:

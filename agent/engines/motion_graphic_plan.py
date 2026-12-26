@@ -281,7 +281,7 @@ SOURCE_RULES = """소스 종류
 
 
 _DRAWN = ("- GRAPHIC 으로 바꾸거나 fallback 을 적을 때도 볼거리가 있어야 합니다. 대상을 icon 과 도형으로 크고 단순하게 그리고 그 물건에 일이 벌어지게 하세요(솔이 돌고, 통이 차오르고, 소리 물결이 잦아든다). "
-          "글자·이름표·타이포그래피만 보여 주는 화면으로 낮추지 말고, 「개념도」「실제 배치 아님」 같은 변명 글을 화면에 넣자고 적지 마세요. 단순한 그림은 누구나 그림인 줄 압니다.")
+          "글자·이름표·타이포그래피만 보여 주는 화면으로 낮추지 말고, 「개념도」「실제 배치 아님」 같은 변명 글을 화면에 넣자고 적지 마세요. 단순한 그림은 누구나 그림인 줄 압니다. 빈 네모 상자 하나를 제품이라고 놓지 마세요. 무엇인지 알아볼 수 있어야 하므로 그 물건의 icon 을 크게 쓰거나 특징이 되는 부분(칩, 단자, 버튼)까지 그립니다.")
 
 
 def rules_for(blank: bool) -> str:
@@ -318,9 +318,11 @@ def judge_prompt(subs: dict[int, dict[str, Any]], numbers: list[int], style: dic
 - 먼저 「가진 자료」를 하나도 빠짐없이 보며 어느 자막에 맞는지 pairs 에 적으세요 (맞는 자막이 없으면 sub 는 null). 사용자가 이 영상에 쓰려고 올린 것입니다. 짝지은 자료는 그 자막의 장면이 use 로 써야 합니다. 짝이 있는 자막은 그 단어에서 장면을 나누면 됩니다.
 - PHOTO 장면의 사진은 화면 전체로 크게 보여 주는 것이 기본입니다. 사진을 작은 카드로 곁들이는 것은 같은 사진을 이미 크게 보여 준 뒤이거나 두 장을 견줄 때뿐입니다.
 - use 에는 아래 「가진 자료」 가운데 이 장면의 말과 정말 맞는 것의 id 만 적으세요. 대상·시대·모델이 다르면 쓰지 말고 비워 두세요.
+- 먼저 이 영상의 주인공(subject)을 정합니다. 주인공은 눈에 보이는 물건·사람·장소입니다. 「용량의 변화」「가격 상승」처럼 수치나 개념이 중심인 영상도 그 수치의 주인인 물건이 주인공입니다(램 용량 이야기 → 램 모듈, 유가 이야기 → 주유기나 기름통). "주인공이 없다"고 적지 마세요.
+- 주인공의 실물이 영상 앞쪽에서 한 번은 크게 나오고, 그 뒤로도 주인공에게 일이 생기는 말(한계, 업그레이드, 은퇴, 쓰임)에서 다시 나와야 합니다. 그런 장면은 PRODUCT 이고, 자료가 없으면 need 에 kind cutout 으로 적습니다. 여러 장면이 같은 물건이면 need 를 똑같이 적으세요(한 번만 찾아 함께 씁니다). 아이콘과 막대만 이어지는 영상은 무엇에 대한 이야기인지 보이지 않습니다.
 - PRODUCT 는 배경 없는 제품컷, PHOTO 는 사진이 있어야 합니다. 주인공 제품컷은 여러 장면에서 계속 써도 됩니다(주인공이 이어져 보이게).
 - 맞는 자료가 없으면 use 를 비우고 need 에 무엇이 필요한지 적으세요. 다음 단계에서 무료 이용 사이트(Wikimedia Commons, NASA 등)를 검색해 구합니다. 그러니 지금 자료가 없다고 GRAPHIC 으로 낮추지 말고, 실물을 보여 줘야 하는 장면은 PHOTO 나 VIDEO 로 두세요. 단, 최신 제품·게임 화면·광고 사진은 그런 사이트에 거의 없습니다.
-- need.what 은 한 장면을 떠올릴 수 있게 정확히 적습니다(모델, 시대, 무엇이 보여야 하는지). 시청자가 눈으로 알아볼 수 있는 것만 적으세요. 사진으로 확인할 수 없는 조건(들어간 램 용량, 사양, 가격)을 넣으면 맞는 사진이 있어도 버려집니다. query 는 영문 1~4단어입니다. 움직임이 곧 내용인 장면(발사, 작동, 달리기)은 VIDEO 와 kind video 로 적습니다.
+- need.what 은 **물건 하나**를 짧게 적습니다(무엇인지, 대사가 말한 모델이나 시대). 색·각도·배경·"어느 부품이 보여야 함"·"나란히 놓인" 같은 조건과, 사진으로 확인할 수 없는 조건(램 용량, 사양, 가격)을 붙이면 맞는 사진이 있어도 버려집니다. 여러 물건을 말하는 장면은 대표 하나만 찾고 나머지는 device 나 icon 으로 그립니다. query 는 영문 1~4단어로 흔한 이름을 씁니다. 움직임이 곧 내용인 장면(발사, 작동, 달리기)은 VIDEO 와 kind video 로 적습니다.
 - 그리고 PRODUCT·PHOTO·VIDEO 장면에는 항상 fallback(자료를 못 구했을 때 쓸 소스와 화면)을 적으세요.
 - fallback 도 완성된 아이디어여야 합니다. "사진 대신 아이콘" 정도로 끝내지 마세요.
 {_DRAWN}
@@ -348,7 +350,7 @@ def judge_prompt(subs: dict[int, dict[str, Any]], numbers: list[int], style: dic
 {chr(10).join(_sub_line(n, subs[n]) for n in numbers)}
 
 JSON 객체 하나만 출력하세요.
-{{"pairs":[{{"id":"자료 id","sub":{first}}},{{"id":"자료 id","sub":null}}],"subject":"이 영상의 주인공(제품·대상)","motif":"배경에 은은히 떠다닐 무늬. 이 영상 주제에 맞는 것 하나: {' | '.join(mgr.MOTIFS)} (chips=반도체 칩, shapes=도형, rings=고리)","scenes":[{{"start":"{first}:0","source":"PRODUCT","reason":"이 소스를 고른 까닭 한 문장","idea":"화면 아이디어 한 문장","use":["자료 id"],"need":{{"kind":"cutout|photo|video","what":"필요한 자료","query":"영문 검색어"}},"fallback":{{"source":"GRAPHIC","idea":"자료가 없을 때의 화면"}}}}]}}
+{{"pairs":[{{"id":"자료 id","sub":{first}}},{{"id":"자료 id","sub":null}}],"subject":"이 영상의 주인공인 물건·사람·장소의 이름","motif":"배경에 은은히 떠다닐 무늬. 이 영상 주제에 맞는 것 하나: {' | '.join(mgr.MOTIFS)} (chips=반도체 칩, shapes=도형, rings=고리)","scenes":[{{"start":"{first}:0","source":"PRODUCT","reason":"이 소스를 고른 까닭 한 문장","idea":"화면 아이디어 한 문장","use":["자료 id"],"need":{{"kind":"cutout|photo|video","what":"필요한 자료","query":"영문 검색어"}},"fallback":{{"source":"GRAPHIC","idea":"자료가 없을 때의 화면"}}}}]}}
 use 가 없으면 [], need 와 fallback 이 필요 없으면 null 입니다."""
 
 
@@ -360,6 +362,19 @@ def lacks_video(scenes: list[dict[str, Any]], style: dict[str, Any]) -> str:
     return (f"\n5. 참고 영상은 시간의 {share:.0%} 를 외부 영상으로 채우는데 지금 계획에는 VIDEO 가 하나도 없습니다. 연도·사건·장소의 이름을 말하는 장면이 있으면, 그 문장이 물건 이름으로 이어지더라도 "
             "사건을 말하는 동안은 그 사건의 기록 영상(발사, 행사, 거리, 작동 모습)이 물건 사진보다 시대와 규모를 잘 보여 줍니다. 특히 같은 물건의 사진이 두 장면 이어지면 앞의 것이 그 자리입니다. "
             "그런 장면을 골라 VIDEO 와 kind video 의 need 로 바꾸세요. 그런 말이 정말 없으면 바꾸지 마세요.")
+
+
+def lacks_hero(scenes: list[dict[str, Any]], style: dict[str, Any]) -> str:
+    """참고 영상은 주인공의 실물을 많이 보여 주는데 계획은 거의 그래픽뿐이면 다시 보게 한다."""
+    mix = style.get("sourceMix") or {}
+    share = mix.get("product") or 0
+    total = sum(s["end"] - s["sec"] for s in scenes if "end" in s) or 1
+    ours = sum(s["end"] - s["sec"] for s in scenes if s["source"] == "PRODUCT" and "end" in s) / total
+    if share < 0.12 or ours >= share * 0.35:
+        return ""
+    return (f"\n6. 참고 영상은 시간의 {share:.0%} 를 주인공 제품의 실물로 보여 주는데 지금 계획은 {ours:.0%} 입니다. 주인공은 눈에 보이는 물건이어야 합니다. 수치나 변화를 말하는 영상이면 그 수치의 주인인 물건입니다(램 용량 이야기 → 램 모듈). "
+            "주인공에게 일이 생기는 말(한계, 업그레이드, 쓰임, 은퇴)을 막대와 아이콘만으로 그린 GRAPHIC 장면을 골라 PRODUCT 로 바꾸고, need 에 kind cutout 과 그 물건 하나를 적으세요. 막대와 숫자는 그 실물 옆에 얹습니다. "
+            "여러 장면이면 need 를 똑같이 적습니다. 몇만 배 같은 큰 수 비교와 순수한 원리는 GRAPHIC 그대로 둡니다. 보여 줄 물건이 정말 없는 이야기면 바꾸지 마세요.")
 
 
 def keep_video(scenes: list[dict[str, Any]], first: dict[str, dict[str, Any]], style: dict[str, Any]) -> None:
@@ -385,7 +400,7 @@ def review_prompt(scenes: list[dict[str, Any]], subs: dict[int, dict[str, Any]],
 1. 대사에 고유한 대상·사건·인물이 나오는데 GRAPHIC 인 장면이 있는가
 2. 아래 자료 가운데 아직 안 쓴 것이 맞는 대사가 있는가: {', '.join(m for m in items if m not in used) or '없음'}
 3. 쓴 자료가 대사와 정말 같은 대상·시대·모델인가. 아니면 빼세요
-4. 순수한 수 비교·원리인데 사진으로 때운 장면이 있는가{lacks_video(whole, style or {})}
+4. 순수한 수 비교·원리인데 사진으로 때운 장면이 있는가{lacks_video(whole, style or {})}{lacks_hero(whole, style or {})}
 사용자 지시 (항상 우선): {directives or '없음'} / {instruction or '없음'}
 
 가진 자료
@@ -396,7 +411,7 @@ def review_prompt(scenes: list[dict[str, Any]], subs: dict[int, dict[str, Any]],
 
 고칠 장면만 적으세요. 없으면 빈 목록입니다.
 - 「다음 단계에서 찾을 자료」가 있는 장면은 이제부터 웹에서 구할 것이므로, 아직 자료가 없다는 까닭으로 바꾸지 마세요. 실물이 필요한데 need 가 없는 장면만 use 를 비우고 need 를 적습니다.
-- need.what 에는 눈으로 알아볼 수 있는 것만 적습니다. 램 용량·사양·"확인되는" 같은 조건을 붙이면 맞는 사진도 버려집니다.
+- need.what 에는 물건 하나를 짧게 적습니다. 색·각도·보여야 할 부품·"나란히 놓인"·램 용량·사양 같은 조건을 붙이면 맞는 사진도 버려집니다. 첫 판단의 need 에 그런 조건이 있으면 고쳐 적으세요.
 {_DRAWN}
 - 이미 VIDEO 인 장면은 대사에 그 사건이나 시대의 이름이 있으면 그대로 둡니다. 문장이 물건 이야기로 이어지더라도 시대를 먼저 보여 주는 컷으로 맞습니다.
 JSON 객체 하나만 출력하세요.
@@ -513,7 +528,8 @@ def final_prompt(scenes: list[dict[str, Any]], numbers: dict[str, int], subs: di
 
 {SOURCE_RULES}
 
-- 받은 자료가 대사와 맞으면 씁니다. 영상이 있으면 VIDEO, 배경 없는 제품컷이면 PRODUCT, 사진이면 PHOTO 입니다.
+- 받은 자료가 대사와 맞으면 씁니다. 영상이 있으면 VIDEO, 목록에 [배경 없는 제품컷] 으로 적힌 것이면 PRODUCT, [사진] 이면 PHOTO 입니다. [사진] 은 배경이 있으므로 무대에 세울 수 없습니다. 화면 가득 보여 주세요.
+- 주인공과 종류가 같으면 라벨에 적힌 용량·상표·규격이 대사의 수치와 달라도 어긋난 것이 아닙니다(512MB 이야기에 1GB 라고 적힌 램 사진도 "램" 을 보여 주는 데 맞음). 대사의 수치는 글자로 따로 얹습니다. 그 까닭으로 자료를 비우고 네모 상자로 대신 그리지 마세요. 종류나 시대가 눈에 띄게 다를 때만 비웁니다.
 - 화면(idea)은 처음 생각이 아니라 **실제로 받은 자료에 보이는 것**에 맞춰 다시 적으세요. 자료에 없는 것이 보인다고 적지 마세요.
 - 사진과 영상은 화면 전체로 크게 보여 주고, 그 위에 대사의 핵심(이름, 연도, 수치)을 짧게 얹습니다.
 - 사건의 기록 영상은 문장이 물건 이름으로 끝나더라도 대사에 그 사건·시대의 이름이 있으면 맞는 자료입니다.
@@ -538,6 +554,9 @@ def settle_sources(scenes: list[dict[str, Any]], items: dict[str, dict[str, Any]
         if met(s, items):
             continue
         kinds = _kinds(s, items)
+        if s["source"] == "PRODUCT" and kinds and (s["fallback"] or {}).get("source") != "PHOTO":  # 주인공 사진은 있고 배경만 못 지웠다. 그림으로 낮추지 않고 사진을 크게 보여 준다
+            s["source"], s["reason"] = "PHOTO", f"배경 없는 제품컷이 없어 사진을 크게 보여 줍니다. {s['reason']}"[:300]
+            continue
         s["wanted"] = {"source": s["source"], **(s["need"] or {"kind": "", "what": s["idea"][:80], "query": ""})}
         nxt = (s["fallback"] or {}).get("source", "GRAPHIC")
         usable = {"PRODUCT": "cutout" in kinds, "PHOTO": bool(kinds), "SOURCE": not blank}.get(nxt, False)
@@ -658,7 +677,7 @@ def scenes_prompt(batch: list[dict[str, Any]], plan: list[dict[str, Any]], subs:
 0. 화면이 비어 보이면 실패입니다. 2초가 넘는 장면은 볼거리와 글자를 합쳐 5~9개, 변화는 1초에 2번 안팎입니다. 가장 큰 볼거리는 화면 폭의 40% 이상입니다. 가능하면 하나의 물건에 일이 계속 벌어지게 하세요 (떨어진다 → 눌린다 → 흔들린다 → 붉어진다).
 1. 모든 자막이 말해지는 동안 그 말에 맞춘 변화가 있어야 합니다. 중요한 단어에 시점(at)을 맞추세요. 대략 1초마다 하나씩 새로 나타나거나, 자라거나, 바뀌거나, 부딪힙니다.
 2. 뜻은 움직임으로 보여줍니다. 대사를 글자로 옮겨 적지 마세요. 글자는 제목 한 구절(16자 안), 이름표, 숫자뿐입니다. 대사에 수치가 없으면 숫자를 지어내지 말고 물건의 변화로 보여 주세요.
-3. 수를 비교할 때는 실제 값을 넣습니다(bars 의 value, repeat 의 count). 눈짐작 크기로 속이지 않습니다. 수십 배가 넘으면 repeat field 로 실제 개수를 펼치고 zoom 을 0 에서 1 로 뺍니다. 대사와 자료에 없는 연도·수치는 넣지 않습니다. 영어 작은 글자(kicker)도 대사와 맞는 사실만 적습니다.
+3. 수를 비교할 때는 실제 값을 넣습니다(bars 의 value, repeat 의 count). 눈짐작 크기로 속이지 않습니다. 수십 배가 넘으면 repeat field 로 실제 개수를 펼치고 zoom 을 0 에서 1 로 뺍니다. 대사와 자료에 없는 연도·수치는 넣지 않습니다. 자료 설명에만 있고 대사가 말하지 않는 사실(출시 연도, 탑재 기능, 제조사 소개)도 큰 글자로 얹지 않습니다. 영어 작은 글자(kicker)도 대사와 맞는 사실만 적습니다.
 4. y={mgs.SAFE_Y} 아래는 자막 자리입니다. 중요한 것을 두지 않습니다 (배경·바닥·입자는 괜찮음).
 5. 글자끼리, 글자와 물건이 겹치지 않게 자리를 나눕니다. 화면 밖으로 잘리지 않게 합니다. 같은 자리에 차례로 나오는 것은 앞의 것에 exit 을 주세요.
 6. 주인공이 보이는 장면에서는 주인공을 크게(폭 600~1000) 두고 끝까지 남겨 둡니다.
@@ -669,6 +688,9 @@ def scenes_prompt(batch: list[dict[str, Any]], plan: list[dict[str, Any]], subs:
 11. 바닥이 없는 장면(floor false)은 볼거리를 화면 세로 가운데(y 540 안팎)에 두거나 y 800 까지 펼칩니다. 위쪽에만 몰아 두지 마세요.
 12. 자료는 「쓸 자료」의 id 만 씁니다. 소스가 PRODUCT·PHOTO 인 장면은 그 자료가 반드시 화면에 나와야 합니다. 자료 목록에 없는 id 를 지어내지 마세요.
 13. 장면을 커다란 네모 틀(panel)에 담지 마세요. 볼거리는 무대에 바로 놓습니다. panel 은 표나 작은 정보 묶음처럼 정말 판이 필요한 곳에만, 화면의 5분의 1보다 작게 씁니다. 「개념도」「실제와 다름」 같은 변명 글도 넣지 않습니다.
+14. 장면의 마지막 요소도 장면이 끝나기 0.6초 전에는 다 나타나고, 막대·숫자는 0.4초 전에 다 바뀌어 있어야 합니다. 마지막 단어가 끝에 붙어 있으면 그 단어를 기다리지 말고 앞 단어에 맞추세요.
+15. 게이지에는 무엇을 재는지 label 을 적습니다. 여러 개를 견주면 대사의 뜻대로 길이가 서로 달라야 합니다. 처음에 가득 찼다가 줄어드는 막대는 「줄었다」는 말에만 씁니다. 「적다」는 처음부터 조금만 채웁니다.
+16. 전체 화면 사진·영상에 이미 보이는 물건을 icon 으로 또 그리지 않습니다. 그 말에는 숫자나 이름표를 씁니다. 화면에 크게 보이는 대상을 ring 으로 통째로 두르지 마세요. ring 은 대사가 작은 부품 하나를 콕 집어 말할 때만 그 부품 크기로 씁니다.
 
 ■ 자료
 {_material_lines(items, used)}
@@ -714,6 +736,34 @@ def made_up_years(scene: dict[str, Any], known: str) -> list[str]:
     return out
 
 
+_BYTES = {"KB": 1, "MB": 1024, "GB": 1024 ** 2, "TB": 1024 ** 3, "킬로": 1, "메가": 1024, "기가": 1024 ** 2, "테라": 1024 ** 3}
+
+
+def _sizes(text: str) -> list[tuple[str, float]]:
+    """글 속의 용량 [(적힌 글자, KB 로 바꾼 값)]."""
+    return [(m[0], float(m[1].replace(",", "")) * _BYTES[m[2].upper()]) for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*([KMGT]B(?![A-Za-z])|킬로(?=바이트)|메가|기가|테라)", text, re.I)]
+
+
+def made_up_sizes(scene: dict[str, Any], known: str) -> list[str]:
+    """대사·자료·지시에 없는 용량(「한 칸 = 1KB」 같은 단위 설명은 괜찮다)과, 너무 작아 0 으로 적히는 막대 값."""
+    real = [v for _, v in _sizes(known)]
+    out: list[str] = []
+    for e in scene["elements"]:
+        last = e.get("value")
+        for m in e.get("moves") or []:
+            last = m["to"].get("value", last)
+        said = [str(e.get(k) or "") for k in ("text", "sub", "label")] + ([f"{last:.10g}{e.get('suffix') or ''}"] if isinstance(last, (int, float)) and last and (e["type"] == "number" or e["type"] == "gauge" and e.get("show")) else [])
+        for it in e.get("items") or [] if e["type"] == "bars" else []:
+            unit = it.get("unit") or e.get("suffix") or ""
+            said += [str(it.get("label") or ""), f"{it.get('value') or 0:.10g}{unit}"]
+            if unit and 0 < abs(it.get("value") or 0) < 0.005:
+                out.append(f"{e['id']}: 값 {it['value']}{unit} 은(는) 화면에 0{unit} 으로 적힙니다. 막대 대신 repeat field 로 개수를 펼치거나 알맞은 단위의 글자로 보여 주세요")
+        for shown, v in _sizes(" / ".join(said)):
+            if v and v not in (1, 1024, 1024 ** 2, 1024 ** 3) and not any(abs(v - r) <= r * 0.03 for r in real):
+                out.append(f"{e['id']}: {shown} 은(는) 대사나 자료에 없는 용량입니다. 숫자를 지어내지 말고 물건의 변화나 「요즘 기준」 같은 이름표로 보여 주세요")
+    return list(dict.fromkeys(out))
+
+
 def build_scene(raw: dict[str, Any], s: dict[str, Any], subs: dict[int, dict[str, Any]], fps: float, items: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str], list[str]]:
     """AI 장면 하나 → (그릴 장면, 형식 문제, 품질 문제)."""
     spec = {k: raw[k] for k in ("transition", "camera", "elements") if raw.get(k) not in (None, {}, [])}
@@ -725,12 +775,14 @@ def build_scene(raw: dict[str, Any], s: dict[str, Any], subs: dict[int, dict[str
     if not scene:
         return None, errors, []
     mgs.tidy_scene(scene)
+    mgs.finish_in_time(scene, fps)
+    mgs.clear_screens(scene)
     by_file = {m["file"]: m for m in items.values()}
     pictures = [(e, by_file.get(e.get("asset"), {}).get("box")) for e in scene["elements"] if e["type"] in ("image", "video") and e.get("fit") in ("full", "whole")]
     for e, box in pictures:
         if box and s["source"] != "SOURCE":
             mgs.frame_photo(e, box, (a, b - a))
-    issues = mgs.check_scene(scene, subs, fps)
+    issues = mgs.check_scene(scene, subs, fps) + mgs.repeats_photo(scene, [str(by_file.get(e.get("asset"), {}).get("what") or "") for e, _ in pictures])
     for e, box in pictures:
         if box:
             issues += mgs.covers_subject(scene, e, box, fps)
@@ -744,7 +796,7 @@ def build_scene(raw: dict[str, Any], s: dict[str, Any], subs: dict[int, dict[str
     if s.get("big_photo") and not any(e["type"] in ("image", "video") and (e.get("fit") in ("full", "whole") or e.get("w", 0) * e.get("h", 0) > 700_000) for e in scene["elements"]):
         issues.append("이 사진(영상)이 처음 나오는 장면인데 작은 카드로 넣었습니다. image(영상은 video)를 fit full(잘리면 안 되는 그림이면 whole)로 화면 전체에 크게 보여 주고, 이름표와 숫자를 그 위에 얹으세요")
     said = " ".join([x["t"] for x in subs.values()] + [str(m.get("what")) + " " + " ".join(m.get("fits") or []) for m in items.values()] + [s.get("said") or ""])
-    issues += made_up_years(scene, said) + mgs.foreign_words(scene, said)
+    issues += made_up_years(scene, said) + made_up_sizes(scene, said) + mgs.foreign_words(scene, said)
     scene.update(spec=spec, start=s["start"], use=[u for u in s["use"] if u in _uses(raw)] or s["use"], need=s.get("need"), wanted=s.get("wanted"), fallback=s.get("fallback"),
                  subs=_scene_subs(s, subs))
     return scene, [], issues
@@ -868,20 +920,19 @@ def cut_products(job_id: str, pid: str, client: str, scenes: list[dict[str, Any]
             if mgd._jobs[job_id].get("cancel"):
                 raise InterruptedError
             mgd._step(job_id, "assets", message="제품 사진의 배경을 지우는 중")
-            dest = assets / "web" / f"{Path(items[u]['name']).stem[:44]}_cut.png"
-            try:
-                w, h = mgcut.cut_any(assets / items[u]["file"], dest)
-            except (RuntimeError, ValueError, OSError):  # 못 지우면 사진 그대로 쓴다
+            for k, (dest, w, h) in enumerate(mgcut.cut_ways(assets / items[u]["file"], assets / "web" / f"{Path(items[u]['name']).stem[:44]}_cut.png")):  # 못 지우면 사진 그대로 쓴다
+                made[f"{u}-{k + 1}"] = {**items[u], "file": f"web/{dest.name}", "name": dest.name, "w": w, "h": h, "alpha": True, "web": True, "box": None, "focus": [50, 50], "what": f"{items[u].get('what', '')} (배경을 지운 제품컷)"}
+        good = _clean_cuts(job_id, client, work, assets, made) if made else set()
+        fresh: dict[str, tuple[str, dict[str, Any]]] = {}
+        for key, m in made.items():
+            u = key.rsplit("-", 1)[0]
+            if key not in good or u in {x for x, _ in fresh.values()}:  # 지저분하거나, 같은 사진의 깨끗한 것이 이미 있음
+                (assets / m["file"]).unlink(missing_ok=True)
                 continue
-            made[u] = {**items[u], "file": f"web/{dest.name}", "name": dest.name, "w": w, "h": h, "alpha": True, "web": True, "box": None, "focus": [50, 50], "what": f"{items[u].get('what', '')} (배경을 지운 제품컷)"}
+            fresh["c" + hashlib.sha1(m["name"].encode()).hexdigest()[:5]] = (u, m)
             credit = mgf.mga.read_credits(assets).get(items[u]["name"])
             if credit:
-                mgf.mga.add_credit(assets, dest.name, {**credit, "site": credit.get("source")})
-        good = _clean_cuts(job_id, client, work, assets, made) if made else set()
-        fresh = {"c" + hashlib.sha1(m["name"].encode()).hexdigest()[:5]: (u, m) for u, m in made.items() if u in good}
-        for u, m in made.items():
-            if u not in good:
-                (assets / m["file"]).unlink(missing_ok=True)
+                mgf.mga.add_credit(assets, m["name"], {**credit, "site": credit.get("source")})
         items.update({cid: m for cid, (_, m) in fresh.items()})
         _keep_web(pid, {cid: m for cid, (_, m) in fresh.items()})
         swap = {u: cid for cid, (u, _) in fresh.items()}
@@ -909,7 +960,7 @@ def _clean_cuts(job_id: str, client: str, work: Path, assets: Path, made: dict[s
     path = work / "cutouts.jpg"
     sheet.save(path, quality=90)
     answer = _ask(job_id, client, f"""사진에서 배경을 지운 제품 그림을 파란 바탕에 놓았습니다. 칸마다 왼쪽 위에 id 가 있습니다. {_NOTE}
-영상에 제품컷으로 크게 써도 되는지 보세요. 제품이 온전하고(구멍·빠진 부분 없음), 배경이나 손·그림자 찌꺼기가 남지 않고, 가장자리가 깨끗하면 ok 는 true 입니다. 하나라도 어긋나면 false 입니다.
+영상에 제품컷으로 크게 써도 되는지 보세요. 제품이 온전하고(구멍·빠진 부분 없음), 배경이나 손·그림자 찌꺼기가 남지 않고, 가장자리가 깨끗하면 ok 는 true 입니다. 어두운 화면에서 눈에 띄지 않을 가는 테두리나 앞뒤 면이 함께 있는 것은 괜찮습니다. 번호만 다른 것(예: a-1, a-2)은 같은 사진을 다른 방법으로 지운 것이니 따로 판단하세요.
 JSON 객체 하나만 출력하세요. {{"items":[{{"id":"{next(iter(made))}","ok":true}}]}}""", work, "medium", images=[path])
     return {str(r.get("id")) for r in answer.get("items") or [] if isinstance(r, dict) and r.get("ok") is True} & set(made)
 

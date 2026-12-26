@@ -38,17 +38,33 @@ class Cutout(unittest.TestCase):
             d.rectangle((500, 400, 600, 500), fill=(245, 245, 245))  # 제품 안의 흰 상표
             d.rectangle((40, 40, 60, 60), fill=(90, 20, 20))  # 떨어진 얼룩
             im.save(root / "in.png")
-            w, h = mgc.cut_any(root / "in.png", root / "web/a.png")
+            (_, w, h), *_ = mgc.cut_ways(root / "in.png", root / "web/a.png")
             self.assertTrue(600 <= w <= 640 and 300 <= h <= 345, (w, h))
             with Image.open(root / "web/a.png") as out:
                 self.assertEqual(out.getpixel((w // 2, 150))[3], 255)
-            for y in range(900):
-                for x in range(0, 1200, 7):
-                    im.putpixel((x, y), (x % 256, y % 256, 90))
+            for i in range(0, 1200, 100):  # 여러 색 배경
+                d.rectangle((i, 0, i + 99, 899), fill=((i * 7) % 256, (i * 3) % 256, 90))
             im.save(root / "busy.png")
-            with self.assertRaises(ValueError):
-                mgc.cut_any(root / "busy.png", root / "web/b.png")
-            self.assertFalse((root / "web/b.png").exists())
+            self.assertEqual(mgc.cut_ways(root / "busy.png", root / "web/b.png"), [])
+            self.assertEqual(list((root / "web").glob("b*")), [])
+
+    def test_product_on_patterned_cloth_is_cut_out(self):
+        """2026-12-27: 무늬 있는 천에 놓고 찍은 램 사진의 배경을 못 지워 빈 네모가 대신 나왔다."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mgc, "is_ready", return_value=False):
+            root = Path(tmp)
+            (root / "web").mkdir()
+            im = Image.new("RGB", (1200, 700), (40, 170, 120))
+            d = ImageDraw.Draw(im)
+            for y in range(0, 700, 12):
+                for x in range(0, 1200, 12):
+                    d.rectangle((x, y, x + 5, y + 5), fill=(20, 110 + x // 24, 80))
+            d.rectangle((200, 250, 999, 449), fill=(20, 40, 110))
+            im.save(root / "in.png")
+            path = root / "web/a.png"
+            w, h = mgc.cut_even(root / "in.png", path)
+            self.assertTrue(790 <= w <= 825 and 190 <= h <= 225, (w, h))
+            with Image.open(path) as out:
+                self.assertEqual((out.getpixel((w // 2, h // 2))[3], out.getpixel((0, 0))[3]), (255, 0))
 
     def test_result_is_trimmed_and_workspace_removed(self):
         with tempfile.TemporaryDirectory() as tmp:

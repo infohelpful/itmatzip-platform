@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 from common.bin_manager import get_ffmpeg_exe, get_ffprobe_exe
 from common.subprocess_util import no_window_creationflags
@@ -315,6 +315,49 @@ def search(query: str, kind: str, limit: int = 6) -> list[dict[str, Any]]:
 
 # ── 내려받기 ───────────────────────────────────────────────────────────
 
+def black_borders(frames: list[Image.Image]) -> tuple[float, float, float, float] | None:
+    """그림 파일 자체에 붙은 검은 띠를 뺀 자리 (왼쪽, 위, 오른쪽, 아래 0~1). 띠가 없으면 None.
+
+    옛 4:3 영상은 양옆에 검은 띠를 붙여 16:9 로 올라온 것이 많다. 밤하늘처럼 원래 어두운 화면을 자르지 않도록
+    모든 프레임에서 까맣고, 양쪽 폭이 같고, 곧은 경계에서 갑자기 밝아지는 것만 띠로 본다."""
+    if not frames:
+        return None
+    n = 320
+    size = (n, max(8, round(n * frames[0].height / frames[0].width)))
+    light = frames[0].convert("L").resize(size)
+    for im in frames[1:]:
+        light = ImageChops.lighter(light, im.convert("L").resize(size))
+
+    def band(im: Image.Image) -> tuple[float, float]:
+        """양옆 띠의 폭 (0~1). 없으면 (0, 0)."""
+        w, h = im.size
+        px = im.tobytes()
+        cols = [sorted(px[x::w]) for x in range(w)]
+        dark = [c[int(h * 0.97)] <= 14 for c in cols]  # 붙인 띠는 완전히 고른 검정이다. 어두운 사진은 잡티가 있어 이보다 밝다
+        a = next((x for x in range(w) if not dark[x]), w)
+        b = next((x for x in range(w) if not dark[w - 1 - x]), w)
+        if min(a, b) < w * 0.015 or abs(a - b) > w * 0.04 or a + b > w * 0.6:
+            return 0.0, 0.0
+        for x in (a + 3, w - 1 - b - 3):  # 경계는 끝에서 끝까지 곧다. 물건의 윤곽은 일부만 밝다
+            if sum(v > 22 for v in cols[x]) < h * 0.8:
+                return 0.0, 0.0
+        return (a + 1) / w, (b + 1) / w  # 경계의 번진 줄까지 뺀다
+    left, right = band(light)
+    inside = light.crop((round(left * size[0]), 0, size[0] - round(right * size[0]), size[1]))
+    top, bottom = band(inside.transpose(Image.Transpose.ROTATE_90).transpose(Image.Transpose.FLIP_TOP_BOTTOM))
+    return (left, top, 1 - right, 1 - bottom) if left or top else None
+
+
+def inside_crop(box: list[int] | None, crop: tuple[float, float, float, float] | None) -> list[int] | None:
+    """띠가 있던 그림에서 잰 주인공 자리(0~100)를 띠를 뺀 그림의 자리로 옮긴다."""
+    if not box or not crop:
+        return box
+    x0, y0, x1, y1 = crop
+    at = lambda v, a, b: min(100, max(0, round((v / 100 - a) / (b - a) * 100)))  # noqa: E731
+    out = [at(box[0], x0, x1), at(box[1], y0, y1), at(box[2], x0, x1), at(box[3], y0, y1)]
+    return out if out[2] - out[0] >= 5 and out[3] - out[1] >= 5 else None
+
+
 def download_photo(c: dict[str, Any], stem: Path) -> dict[str, Any]:
     """사진을 받아 진짜 그림인지 열어 보고, 화면에 맞는 크기의 JPG(투명하면 PNG)로 저장한다."""
     error: Exception = ValueError("받을 주소가 없습니다.")
@@ -331,6 +374,9 @@ def download_photo(c: dict[str, Any], stem: Path) -> dict[str, Any]:
             if isinstance(exc, Blocked):
                 break
             continue
+        crop = None if alpha else black_borders([im])
+        if crop:
+            im = im.crop((round(crop[0] * im.width), round(crop[1] * im.height), round(crop[2] * im.width), round(crop[3] * im.height)))
         if max(im.size) < MIN_IMAGE[0] or min(im.size) < MIN_IMAGE[1]:
             error = ValueError(f"너무 작은 그림입니다 ({im.width}x{im.height}).")
             continue
@@ -402,18 +448,20 @@ def grab(path: Path, sec: float, width: int = 480) -> Image.Image:
 
 
 def cut_clip(src: Path, dest: Path, start: float, length: float) -> dict[str, Any]:
-    """쓸 부분만 소리 없이 MP4 로. 남은 길이가 모자라면 1.6배까지 느리게 해서 채운다."""
+    """쓸 부분만 소리 없이 MP4 로. 남은 길이가 모자라면 1.6배까지 느리게 해서 채운다. 검은 띠가 붙은 영상은 띠를 잘라 내고 crop 에 그 자리를 적는다."""
     total = probe_video(src)["sec"]
     start = max(0.0, min(start, total - 1.0))
     have = min(length, total - start)
     slow = min(1.6, max(1.0, length / have))
+    crop = black_borders([grab(src, start + have * k, 640) for k in (0.05, 0.25, 0.5, 0.75, 0.92)])
+    trim = f"crop=trunc(iw*{crop[2] - crop[0]:.4f}/2)*2:trunc(ih*{crop[3] - crop[1]:.4f}/2)*2:iw*{crop[0]:.4f}:ih*{crop[1]:.4f}," if crop else ""
     proc = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{have:.2f}", "-i", str(src), "-an",
-                           "-vf", f"setpts={slow:.3f}*PTS,scale='min(1920,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)],
+                           "-vf", f"{trim}setpts={slow:.3f}*PTS,scale='min(1920,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)],
                           capture_output=True, timeout=300, creationflags=no_window_creationflags())
     if proc.returncode or not dest.is_file():
         dest.unlink(missing_ok=True)
         raise ValueError("영상을 자르지 못했습니다.")
-    return probe_video(dest)
+    return {**probe_video(dest), "crop": crop}
 
 
 # ── 출처 ───────────────────────────────────────────────────────────────

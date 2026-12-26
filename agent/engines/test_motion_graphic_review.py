@@ -65,6 +65,15 @@ class Checks(unittest.TestCase):
     def test_answer_for_unknown_scene_is_dropped(self):
         self.assertEqual(mgv.read_review({"scenes": [{"id": "s1", "problems": ["가려짐", ""]}, {"id": "zz", "problems": ["x"]}]}, [scene([])]), {"s1": ["가려짐"]})
 
+    def test_problem_written_as_object_is_read_as_text(self):
+        self.assertEqual(mgv.read_review({"scenes": [{"id": "s1", "see": "막대", "problems": [{"text": "막대가 겹침"}, {}, None]}]}, [scene([])]), {"s1": ["막대가 겹침"]})
+
+    def test_last_picture_is_taken_before_the_next_scene_fades_in(self):
+        for n in (30, 68, 135, 400):
+            frames = mgv.frames_of({"from": 100, "durationInFrames": n}, 30)
+            self.assertGreaterEqual(len(frames), 3)
+            self.assertLessEqual(frames[-1], 100 + n - 1 - 7)
+
 
 if __name__ == "__main__":
     unittest.main()

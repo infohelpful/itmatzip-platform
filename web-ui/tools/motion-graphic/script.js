@@ -16,7 +16,7 @@ import { AGENT_PICK_VIDEO, AGENT_PICK_SUBTITLE_MEDIA } from "../common/agent-pic
 import { showAdSense } from "../common/adsense.js?v=12";
 import { AGENT_PORT } from "../common/agent-endpoints.js";
 import { findSegment } from "./mg-core.js?v=8";
-import { DesignRenderer } from "./mg-renderer.js?v=8";
+import { DesignRenderer } from "./mg-renderer.js?v=9";
 
 configureBridge({
   origin:
@@ -35,8 +35,8 @@ const MIN_AGENT_VERSION = "1.7.59";
 const LS = { last: "motion-graphic:last-project", ai: "motion-graphic:ai-client", model: "motion-graphic:ai-model", effort: "motion-graphic:ai-effort" };
 const LONG_SEC = 180; // 이보다 길면 시작하기 전에 사용량과 걸리는 시간을 자세히 알린다
 const SCENE_SEC = 5; // 장면 하나의 평균 길이
-const WORK_BASE = 420; // 길이와 상관없이 걸리는 시간(초): 참고 영상 분석, 자료 찾기
-const WORK_RATE = 6; // 영상 1초를 설계하는 데 걸리는 시간(초). 실측: 34초 영상 10분, 12분 37초 영상 약 80분
+const WORK_BASE = 900; // 길이와 상관없이 걸리는 시간(초): 참고 영상 분석, 자료 찾기
+const WORK_RATE = 8; // 영상 1초를 설계하는 데 걸리는 시간(초). 실측: 34초 영상 약 21분(1.7.60). 긴 영상은 1.7.59 실측(12분 37초에 약 80분)에 늘어난 점검을 더한 어림값
 const MIN_RANGE = 15; // 타임라인에서 고를 수 있는 가장 짧은 범위(프레임)
 const RECENT_FEW = 3;
 const AI_LABEL = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };

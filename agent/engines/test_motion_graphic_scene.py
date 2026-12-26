@@ -285,5 +285,62 @@ class SharedCore(unittest.TestCase):
         self.assertLessEqual(set(ms.ELEMENTS), names)
 
 
+class LastMoments(unittest.TestCase):
+    """2026-12-27 시험 영상에서 나온 흠: 다 줄기 전에 끝난 막대, 이름 없는 똑같은 막대들, 모니터 글줄 위의 막대, 로켓 영상 위의 로켓 아이콘."""
+    def gauge(self, gid="g", at="34:0", value=2, **extra):
+        return {"id": gid, "type": "gauge", "look": "bar", "value": 8, "max": 8, "x": 400, "y": 640, "w": 380, "h": 30, "moves": [{"at": at, "dur": 0.6, "to": {"value": value}}], **extra}
+
+    def made(self, *els, end=440):
+        out, errors = build(scene(*els), end=end)
+        self.assertEqual(errors, [])
+        ms.finish_in_time(out, 30)
+        ms.clear_screens(out)
+        return out
+
+    def test_amount_finishes_before_the_scene_ends(self):
+        out = self.made(self.gauge())  # 말은 420, 장면 끝은 440 → 그대로면 438 에 끝나 읽을 틈이 없다
+        m = out["elements"][-1]["moves"][-1]
+        self.assertLessEqual(m["f"] + m["dur"], 440 - 10)
+        self.assertGreaterEqual(m["f"], 420 - 15)
+        early = self.made(self.gauge(at="33:1"))["elements"][-1]["moves"][-1]
+        self.assertEqual(early["dur"], 18)
+
+    def test_late_arrival_is_reported(self):
+        late = {"id": "c", "type": "card", "text": "늦은 카드", "x": 1400, "y": 480, "enter": {"at": "34:0", "kind": "grow"}}
+        self.assertTrue(any("볼 틈이 없습니다" in x for x in ms.check_late(self.made(late, end=436), 30)))
+        self.assertEqual(ms.check_late(self.made(late, end=470), 30), [])
+
+    def test_nameless_and_identical_gauges(self):
+        twins = self.made(self.gauge("a", "33:1"), self.gauge("b", "33:1", x=1400))
+        said = ms.check_gauges(twins)
+        self.assertTrue(any("무엇을 재는" in x for x in said) and any("견줄 것이 없습니다" in x for x in said))
+        self.assertEqual(ms.check_gauges(self.made(self.gauge("a", "33:1", label="일반"), self.gauge("b", "33:1", x=1400, label="게이머"))), [])
+        beside = {"id": "l", "type": "label", "text": "메모리", "x": 400, "y": 720}
+        self.assertEqual(ms.check_gauges(self.made(self.gauge("a", "33:1"), beside)), [])
+
+    def test_screen_is_cleared_only_for_content(self):
+        monitor = {"id": "pc", "type": "device", "look": "monitor", "x": 960, "y": 480, "h": 420}
+        bar = self.gauge("bar", "33:1", x=960, y=440, w=300, label="램")
+        cross = {"id": "x", "type": "shape", "look": "cross", "x": 960, "y": 470, "w": 300, "h": 300}
+        pick = lambda sc: next(e for e in sc["elements"] if e["id"] == "pc").get("bare")  # noqa: E731
+        self.assertTrue(pick(self.made(monitor, bar)))
+        self.assertIsNone(pick(self.made(monitor, cross)))
+        self.assertIsNone(pick(self.made(monitor, {**bar, "y": 800})))
+
+    def test_icon_repeating_the_photo(self):
+        rocket = self.made({"id": "r", "type": "icon", "icon": "rocket", "x": 1600, "y": 400, "size": 240})
+        self.assertEqual(len(ms.repeats_photo(rocket, ["새턴 V 로켓 발사 영상"])), 1)
+        self.assertEqual(ms.repeats_photo(rocket, ["코어 메모리 모듈"]), [])
+
+
+class RingOnPhoto(unittest.TestCase):
+    def test_ring_around_the_whole_thing_is_refused(self):
+        """2026-12-27: 램·스피커 사진 위에 뜻 없는 큰 동그라미가 그려졌다."""
+        pic, ring = {"id": "p", "type": "image", "fit": "full"}, {"id": "r", "type": "shape", "look": "ring", "w": 900, "h": 420}
+        self.assertEqual(len(ms.check_rings({"elements": [pic, ring]})), 1)
+        self.assertEqual(ms.check_rings({"elements": [pic, {**ring, "w": 260, "h": 260}]}), [])
+        self.assertEqual(ms.check_rings({"elements": [ring]}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

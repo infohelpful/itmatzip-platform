@@ -690,6 +690,47 @@ def frame_photo(el: dict[str, Any], box: list[float], span: tuple[int, int] = (0
         el.update(focus(max(last, el["zoom"])))
 
 
+HOLD = 0.35             # 자라는 값은 장면이 끝나기 이만큼 전에 다 자라 있어야 읽힌다 (초)
+_AMOUNTS = {"value", "progress", "draw", "count"}
+
+
+def finish_in_time(scene: dict[str, Any], fps: float) -> None:
+    """막대·숫자가 다 자라기 전에 장면이 끝나면 틀린 값이 남는다. 끝을 당기고, 모자라면 시작도 0.5초까지 당긴다."""
+    end = scene["from"] + scene["durationInFrames"] - round(HOLD * fps)
+    least = round(0.3 * fps)
+    for e in scene["elements"]:
+        moves = [m for m in e.get("moves") or [] if _AMOUNTS & set(m["to"])]
+        if not moves or e["type"] in _DECOR or moves[-1]["f"] + moves[-1]["dur"] <= end:
+            continue
+        m = moves[-1]
+        first = max(scene["from"], e["enter"]["f"], m["f"] - round(0.5 * fps), moves[-2]["f"] + moves[-2]["dur"] if len(moves) > 1 else 0)
+        m["f"] = min(m["f"], max(first, end - least))
+        m["dur"] = max(1, min(m["dur"], end - m["f"])) if end - m["f"] >= least * 0.6 else m["dur"]
+
+
+def screen_box(el: dict[str, Any], f: float) -> tuple[float, float, float, float]:
+    """기기 그림의 화면 자리 (mg3-core.js device() 와 같은 식)."""
+    s = state_at(el, f)
+    kind, k = s.get("look") or "phone", s["scale"]
+    h = s.get("h", 420 if kind == "phone" else 400)
+    w, pad = h * _DEVICE.get(kind, 1.6), {"phone": 0.045, "tablet": 0.05, "laptop": 0.03, "monitor": 0.025, "tv": 0.07}.get(kind, 0.04) * h
+    tall = h * {"laptop": 0.86, "monitor": 0.82}.get(kind, 1)
+    x, y = s["x"], s["y"]
+    return x - (w / 2 - pad) * k, y - (h / 2 - pad) * k, x + (w / 2 - pad) * k, y + (tall - h / 2 - pad) * k
+
+
+def clear_screens(scene: dict[str, Any]) -> None:
+    """기기 화면 위에 무언가를 얹으면 화면 속 장식 그림(글줄·아이콘)을 끈다. 켜 두면 막대와 숫자가 그 위에 겹쳐 보인다."""
+    last = scene["from"] + scene["durationInFrames"] - 1
+    shown = lambda e: e["type"] in ("gauge", "bars", "graph", "repeat", "wave", "card", "image", "video", "icon", "text", "number", "label") or e["type"] == "shape" and e.get("look") in ("rect", "circle") and not e.get("thick")  # noqa: E731  X·체크·화살표는 기기 자체를 가리키는 표시라 화면을 비우지 않는다
+    for d in [e for e in scene["elements"] if e["type"] == "device" and not e.get("asset")]:
+        box = screen_box(d, last)
+        for e in scene["elements"]:
+            b = element_box(e, last) if shown(e) and e.get("parent") == d.get("parent") else None
+            if b and _cross(b, box) > min(_area(b), _area(box)) * 0.3:
+                d["bare"] = True
+
+
 def tidy_scene(scene: dict[str, Any]) -> None:
     """답이 하나뿐인 결함은 AI 에게 다시 묻지 않고 고친다."""
     els = scene["elements"]
@@ -785,6 +826,9 @@ PANEL_MAX = 450_000      # 이보다 넓은 판은 장면을 틀에 가둔다 (�
 TITLE_MAX = 16           # 제목 글자 수 (띄어쓰기 포함)
 BOTTOM = 690             # 바닥 없는 장면에서 볼거리가 적어도 내려와야 하는 높이
 SPREAD = (620, 330)      # 볼거리와 글자가 펼쳐진 폭·높이
+LATE = 0.2               # 다 나타난 뒤 장면이 끝날 때까지 남아야 하는 시간 (초)
+RING_MAX = 400         # 사진 위에서 부품 하나를 가리키는 동그라미의 가장 큰 크기
+NEAR = 110               # 게이지의 이름으로 볼 수 있는 거리
 
 
 def check_density(scene: dict[str, Any], fps: float) -> list[str]:
@@ -839,6 +883,75 @@ def check_density(scene: dict[str, Any], fps: float) -> list[str]:
     return out
 
 
+def check_late(scene: dict[str, Any], fps: float) -> list[str]:
+    """장면이 끝나기 직전에야 나타나 볼 틈이 없는 것."""
+    b, out = scene["from"] + scene["durationInFrames"], []
+    if scene["durationInFrames"] < fps * 1.2:
+        return out
+    for e in scene["elements"]:
+        done = e["enter"]["f"] + e["enter"]["dur"]
+        if e["type"] in _DECOR or e["type"] == "group" or e["enter"]["kind"] == "none" or e.get("fit") in ("full", "whole"):
+            continue
+        moves = [m for m in e.get("moves") or [] if _AMOUNTS & set(m["to"])]
+        if b - done < fps * LATE:
+            out.append(f"{e['id']}({e['type']}) 이(가) 장면이 끝나기 {max(0, b - done) / fps:.1f}초 전에야 다 나타나 볼 틈이 없습니다. 더 앞 단어에 맞춰 0.6초 이상 보이게 하세요")
+        elif moves and moves[-1]["f"] + moves[-1]["dur"] > b:
+            out.append(f"{e['id']}({e['type']}) 의 값이 다 바뀌기 전에 장면이 끝나 틀린 값으로 보입니다. 더 일찍 시작하세요")
+    return out
+
+
+def check_gauges(scene: dict[str, Any]) -> list[str]:
+    """무엇을 재는지 모르는 막대, 서로 똑같아서 견줄 것이 없는 막대들."""
+    out, last = [], scene["from"] + scene["durationInFrames"] - 1
+    byid = {e["id"]: e for e in scene["elements"]}
+    gauges = [e for e in scene["elements"] if e["type"] == "gauge"]
+
+    def seen(e: dict[str, Any]) -> float:
+        return min(last, (e.get("exit") or {}).get("f", last + 1) - 1)
+
+    def place(e: dict[str, Any], f: float):
+        b = element_box(e, f)
+        return _parent_shift(e, byid, b, f) if b else None
+    for g in gauges:
+        f = seen(g)
+        if g.get("label") or g.get("show") or not (b := place(g, f)):
+            continue
+        near = (b[0] - NEAR, b[1] - NEAR, b[2] + NEAR, b[3] + NEAR)
+        if not any(e["type"] in (*TEXTY, "card", "icon", "device", "product", "image") and _visible(e, f, byid) and (x := place(e, f)) and _cross(x, near) > 0 for e in scene["elements"]):
+            out.append(f"{g['id']}: 무엇을 재는 게이지인지 알 수 없습니다. label 로 이름을 적거나 바로 옆에 이름표를 붙이세요")
+    same: dict[tuple, list[str]] = {}
+    for g in gauges:
+        if g.get("label") or g.get("show"):
+            continue  # 이름이 있는데 같은 높이면 「똑같다·균형」을 뜻하는 것
+        s = state_at(g, seen(g))
+        same.setdefault((round(s["value"] / s["max"], 3), round(g["value"] / g["max"], 3), g.get("w")), []).append(g["id"])
+    for ids in same.values():
+        if len(ids) >= 2:
+            out.append(f"게이지 {', '.join(ids)} 이(가) 모두 같은 만큼 차서 견줄 것이 없습니다. 대사의 뜻대로 서로 다른 값을 주거나 하나만 남기세요")
+    return out
+
+
+def check_rings(scene: dict[str, Any]) -> list[str]:
+    """전체 화면 사진 위에 대상을 통째로 두른 큰 동그라미. 이미 크게 보이는 것을 둘러 봐야 뜻이 없고 지저분하다."""
+    if not any(e["type"] in ("image", "video") and e.get("fit") in ("full", "whole") for e in scene["elements"]):
+        return []
+    return [f"{e['id']}: 사진 속 대상을 통째로 두른 동그라미는 아무 뜻이 없습니다. 빼세요. 대사가 작은 부품 하나를 말할 때만 그 부품 크기(300 이하)로 두르고 이름표를 붙입니다"
+            for e in scene["elements"] if e["type"] == "shape" and (e.get("look") == "ring" or e.get("look") == "circle" and e.get("thick")) and max(e.get("w", 0), e.get("h", 0)) > RING_MAX]
+
+
+# 사진에 이미 보이는 물건을 아이콘으로 또 그린 것 (아이콘 이름 → 자료 설명에 나오는 말)
+_ICON_WORDS = {"rocket": "로켓|발사체|새턴", "smartphone": "스마트폰|휴대폰|아이폰", "tablet": "태블릿|아이패드", "laptop": "노트북", "monitor": "모니터|데스크톱", "tv": "텔레비전|TV", "speaker": "스피커",
+               "server": "서버", "cpu": "CPU|프로세서", "memory-stick": "램 모듈|메모리 모듈|DIMM", "hard-drive": "하드디스크|SSD", "plane": "비행기|여객기", "car": "자동차", "truck": "트럭", "ship": "선박|여객선|화물선",
+               "bike": "자전거", "camera": "카메라", "headphones": "헤드폰|헤드셋", "keyboard": "키보드", "printer": "프린터", "watch": "시계", "satellite": "인공위성", "cat": "고양이", "dog": "강아지|개 한", "bird": "새 한|비둘기"}
+
+
+def repeats_photo(scene: dict[str, Any], whats: list[str]) -> list[str]:
+    """전체 화면 사진·영상에 이미 보이는 물건을 아이콘으로 또 그렸는가."""
+    text = " ".join(whats)
+    return [f"{e['id']}: 사진(영상)에 이미 보이는 것을 아이콘으로 또 그렸습니다. 아이콘을 빼고, 그 말에는 숫자나 이름표를 쓰세요"
+            for e in scene["elements"] if e["type"] == "icon" and e.get("icon") in _ICON_WORDS and re.search(_ICON_WORDS[e["icon"]], text)]
+
+
 _FOREIGN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]{2,}")
 
 
@@ -881,7 +994,7 @@ def check_scene(scene: dict[str, Any], subs: dict[int, dict[str, Any]], fps: flo
     for e in body:
         if e["type"] in ("title", "label", "text") and re.search(r"(습니다|입니다|됩니다|합니다|었다|한다|세요)[.!?]?$", str(e.get("text") or "")):
             issues.append(f"{e['id']}: 문장을 그대로 썼습니다. 짧은 구절로 바꾸세요: {e['text']}")
-    issues += check_density(scene, fps)
+    issues += check_density(scene, fps) + check_late(scene, fps) + check_gauges(scene) + check_rings(scene)
     for e in body:
         if e["type"] == "title" and len(str(e.get("text") or "")) > TITLE_MAX:
             issues.append(f"{e['id']}: 제목이 길어 대사를 옮긴 것처럼 보입니다. {TITLE_MAX}자 안의 짧은 구절로 줄이세요: {e['text']}")

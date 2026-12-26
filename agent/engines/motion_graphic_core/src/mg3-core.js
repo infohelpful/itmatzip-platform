@@ -756,13 +756,13 @@ function device(c, s, el) {
   const screenH = kind === "laptop" ? hh * 0.86 : kind === "monitor" ? hh * 0.82 : hh;
   const inner = [x + pad, y + pad, w - pad * 2, screenH - pad * 2];
   const dots = [];
-  if (!s.asset && (kind === "phone" || kind === "tablet")) {
+  if (!s.asset && !s.bare && (kind === "phone" || kind === "tablet")) { // bare: 화면 위에 다른 요소를 얹었다
     const cols = kind === "phone" ? 3 : 5;
     const z = inner[2] / (cols * 1.35);
     const inks = [c.pal.primary, c.pal.second, c.pal.third, c.pal.highlight];
     for (let i = 0; i < cols * 4; i++) dots.push(h("rect", {}, null, { x: inner[0] + z * 0.2 + (i % cols) * z * 1.3, y: inner[1] + z * 0.9 + Math.floor(i / cols) * z * 1.55, width: z, height: z, rx: z * 0.26, fill: inks[i % 4], opacity: 0.85 * L(c.f, (el.enter?.f ?? c.scene.from) + 4 + i, (el.enter?.f ?? c.scene.from) + 10 + i) }));
   }
-  if (!s.asset && (kind === "laptop" || kind === "monitor" || kind === "tv")) { // 빈 화면 대신 창 하나
+  if (!s.asset && !s.bare && (kind === "laptop" || kind === "monitor" || kind === "tv")) { // 빈 화면 대신 창 하나
     const [ix, iy, iw, ih] = inner;
     const bar = (px, py, pw, ink, o) => h("rect", {}, null, { x: ix + iw * px, y: iy + ih * py, width: iw * pw, height: ih * 0.06, rx: ih * 0.03, fill: ink, opacity: o });
     dots.push(h("rect", {}, null, { x: ix + iw * 0.12, y: iy + ih * 0.14, width: iw * 0.76, height: ih * 0.68, rx: 10, fill: rgba(line, 0.16), stroke: rgba(line, 0.7), "stroke-width": 3 }),

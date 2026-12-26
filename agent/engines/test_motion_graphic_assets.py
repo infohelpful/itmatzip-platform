@@ -159,6 +159,30 @@ class Search(unittest.TestCase):
             self.assertFalse((Path(tmp) / "found").exists())
         self.assertNotIn("Read", asked[0])
 
+    def test_missing_material_is_searched_once_more_with_looser_words(self):
+        ok = {"subject": True, "era": True, "clean": True, "sharp": True, "what": "아마존 에코", "box": None}
+        asked, looked = [], []
+
+        def web(prompt):
+            asked.append(prompt)
+            return {"needs": [{"n": 1, "pages": [f"p{len(asked)}"]}]}
+
+        def see(prompt, images):
+            looked.append(1)
+            return {"items": [{"id": "c1a", **ok, "subject": len(looked) == 2, "why": "버튼이 안 보임"}]}
+
+        def photo(c, stem):
+            Image.new("RGB", (1600, 900)).save(stem.with_suffix(".jpg"))
+            return {"path": stem.with_suffix(".jpg"), "w": 1600, "h": 900}
+        page = lambda pages: [({"site": "Wikimedia Commons", "kind": "photo", "title": p, "about": "", "date": "", "page": f"https://commons/{p}", "author": "K", "license": "CC0", "urls": [p]}, "") for p in pages]  # noqa: E731
+        needs = [{"kind": "photo", "what": "스마트 스피커", "query": "smart speaker", "scenes": ["s"], "lines": ["말"], "sec": 3.0}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mga, "resolve", side_effect=page), mock.patch.object(mga, "search", return_value=[]), mock.patch.object(mga, "download_photo", side_effect=photo):
+            found = mgf.find(needs, "램", Path(tmp) / "assets", Path(tmp), web, see, lambda p: False, lambda m: None, lambda: False)
+        self.assertEqual((len(asked), len(found), needs[0]["why"]), (2, 1, ""))
+        self.assertNotIn("넓혀 찾으세요", asked[0])
+        self.assertIn("넓혀 찾으세요", asked[1])
+        self.assertIn("버튼이 안 보임", asked[1])
+
     def test_search_goes_on_without_the_web_but_stops_at_the_usage_limit(self):
         need = lambda: [{"kind": "photo", "what": "x", "query": "x", "scenes": ["s"], "lines": ["말"], "sec": 3.0}]  # noqa: E731
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mga, "search", return_value=[]) as direct:
@@ -175,6 +199,38 @@ class Search(unittest.TestCase):
         self.assertEqual([c["id"] for c, _ in mgf.accept(n, rows)], ["v"])
         rows["items"][1]["sharp"] = False
         self.assertEqual([c["id"] for c, _ in mgf.accept(n, rows)], ["p"])
+
+
+class BlackBorders(unittest.TestCase):
+    def picture(self, w=720, h=540):
+        im = Image.new("RGB", (w, h), (70, 90, 160))
+        im.paste((230, 200, 120), (w // 3, h // 4, w // 2, h))
+        return im
+
+    def framed(self, im, dx, dy):
+        out = Image.new("RGB", (im.width + 2 * dx, im.height + 2 * dy))
+        out.paste(im, (dx, dy))
+        return out
+
+    def test_added_bars_are_found(self):
+        x0, y0, x1, y1 = mga.black_borders([self.framed(self.picture(), 120, 0)] * 2)
+        self.assertAlmostEqual(x0, 0.125, delta=0.01)
+        self.assertAlmostEqual(x1, 0.875, delta=0.01)
+        self.assertEqual((y0, y1), (0.0, 1.0))
+        x0, y0, x1, y1 = mga.black_borders([self.framed(self.picture(), 0, 90)])
+        self.assertAlmostEqual(y0, 0.125, delta=0.01)
+        self.assertEqual((x0, x1), (0.0, 1.0))
+
+    def test_dark_pictures_are_left_alone(self):
+        self.assertIsNone(mga.black_borders([self.picture()]))
+        self.assertIsNone(mga.black_borders([self.framed(self.picture(200, 200), 260, 170)]))  # 검은 바탕의 작은 물건
+        dark = Image.new("RGB", (960, 540))
+        self.assertIsNone(mga.black_borders([dark]))
+        self.assertIsNone(mga.black_borders([self.framed(self.picture(), 120, 0), self.picture(960, 540)]))  # 다른 순간에는 가득 찬다
+
+    def test_subject_box_follows_the_crop(self):
+        self.assertEqual(mga.inside_crop([42, 30, 62, 100], (0.13, 0.0, 0.87, 1.0)), [39, 30, 66, 100])
+        self.assertEqual(mga.inside_crop([10, 5, 90, 95], None), [10, 5, 90, 95])
 
 
 if __name__ == "__main__":
