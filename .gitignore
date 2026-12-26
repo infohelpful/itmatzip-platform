@@ -127,6 +127,8 @@ npm-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 package-lock.json
+# 모션그래픽 엔진은 사용자 PC에서 npm ci 로 설치하므로 이 파일이 배포본에 꼭 있어야 한다
+!agent/engines/motion_graphic_core/package-lock.json
 .pnpm-store/
 
 # ——— FFmpeg / 에이전트 런타임 (사용자 PC, 소스 아님) ———

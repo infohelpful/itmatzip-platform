@@ -200,6 +200,21 @@ function Copy-AgentSource {
     if ($LASTEXITCODE -ge 8) {
         throw "robocopy agent failed with exit code $LASTEXITCODE"
     }
+    Assert-MotionGraphicCore -AgentDir $TargetDir
+}
+
+function Assert-MotionGraphicCore {
+    # The motion-graphic tool runs "npm ci" on the user's PC, so a file missing here (e.g. a
+    # git-ignored package-lock.json in a clean worktree) breaks its install. Fail the build instead.
+    param([string]$AgentDir)
+    $engineText = Get-Content -LiteralPath (Join-Path $AgentDir "engines\motion_graphic.py") -Raw
+    $list = [regex]::Match($engineText, '(?s)_TEMPLATE_FILES\s*=\s*\((.*?)\)')
+    $files = @([regex]::Matches($list.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+    if ($files.Count -eq 0) { throw "_TEMPLATE_FILES not found in engines\motion_graphic.py" }
+    $core = Join-Path $AgentDir "engines\motion_graphic_core"
+    $missing = @(($files + @("catalog.json", "track.mjs")) | Where-Object { -not (Test-Path -LiteralPath (Join-Path $core $_)) })
+    if ($missing.Count -gt 0) { throw "Motion graphic engine files missing from payload: $($missing -join ', ')" }
+    Write-Host "  motion graphic engine files OK ($($files.Count + 2))"
 }
 Write-Step "Cleaning staging directory"
 if (Test-Path $Staging) {
