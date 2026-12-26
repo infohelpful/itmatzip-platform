@@ -1,11 +1,11 @@
 {
-    "version":  "1.7.59",
+    "version":  "1.7.60",
     "published_at":  "2026-12-27",
     "package_type":  "msi",
-    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.59/itmatzip-agent.msi",
-    "sha256":  "c076dc5b612b3e2cf2e2417db1c18f56a29cb51769a3f7eb06ab20b22b19510c",
+    "download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.60/itmatzip-agent.msi",
+    "sha256":  "527de8b066356077ff5acffbbd719ac74b712fb59cb693e7d59fe04c6868b94a",
     "mandatory":  false,
-    "release_notes":  "모션그래픽도구 개편(참고 영상 스타일로 장면 설계, 자료 자동 검색, 음원만 입력, 10분 이상 긴 영상과 이어하기, 장면별 수정), 새 PC에서 모션그래픽 설치가 실패하던 문제 수정",
-    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.59/itmatzip-agent.msi",
-    "msi_sha256":  "c076dc5b612b3e2cf2e2417db1c18f56a29cb51769a3f7eb06ab20b22b19510c"
+    "release_notes":  "모션그래픽도구 장면 품질 개선(주인공 실물을 더 잘 찾아 크게 표시, 제품 사진 배경 지우기 개선, 옛 영상 검은 띠 제거, 화면 점검 강화)",
+    "msi_download_url":  "https://github.com/infohelpful/itmatzip-platform/releases/download/v1.7.60/itmatzip-agent.msi",
+    "msi_sha256":  "527de8b066356077ff5acffbbd719ac74b712fb59cb693e7d59fe04c6868b94a"
 }
