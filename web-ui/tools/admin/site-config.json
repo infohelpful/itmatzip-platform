@@ -204,24 +204,24 @@
       },
       "meta": {
         "ko": {
-          "title": "",
-          "description": "",
-          "keywords": ""
+          "title": "AI 모션그래픽 - 모션그래픽도구 | ItMatZip",
+          "description": "참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다. 영상은 업로드되지 않습니다.",
+          "keywords": "모션그래픽, 모션그래픽 자동, Remotion, MCP, Claude, 유튜브 편집, 키네틱 타이포, 자막 모션"
         },
         "en": {
-          "title": "",
-          "description": "",
-          "keywords": ""
+          "title": "AI Motion Graphics - Motion Graphic Tool | ItMatZip",
+          "description": "AI studies the style of your reference videos, designs motion graphics for your video and subtitles, and your PC makes the MP4. Videos are not uploaded.",
+          "keywords": "motion graphics, auto motion graphics, Remotion, MCP, Claude, YouTube editing, kinetic typography, subtitle animation"
         },
         "ja": {
-          "title": "",
-          "description": "",
-          "keywords": ""
+          "title": "AIモーショングラフィックス - モーショングラフィックツール | ItMatZip",
+          "description": "参考動画のスタイルを分析し、自分の動画と字幕に合うモーショングラフィックスをAIが設計、PCでMP4にします。動画はアップロードされません。",
+          "keywords": "モーショングラフィックス, 自動テロップ, Remotion, MCP, Claude, YouTube編集, キネティックタイポ"
         },
         "zh": {
-          "title": "",
-          "description": "",
-          "keywords": ""
+          "title": "AI 动态图形 - 动态图形工具 | ItMatZip",
+          "description": "AI 分析参考视频的风格，为你的视频和字幕设计动态图形，并在你的电脑上生成 MP4。视频不会上传。",
+          "keywords": "动态图形, 自动字幕动画, Remotion, MCP, Claude, YouTube 剪辑, 动态文字"
         }
       },
       "ogImage": "/assets/og/motion-graphic.png",

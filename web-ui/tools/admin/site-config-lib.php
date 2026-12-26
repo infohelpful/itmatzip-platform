@@ -387,6 +387,10 @@ function merge_default_tool_display(array $tools, array $defaults, $raw_tools = 
     $row['subtitle'] = fill_empty_lang_map($row['subtitle'] ?? null, $def['subtitle'] ?? null, 80, $retired_sub);
     $row['description'] = fill_empty_lang_map($row['description'] ?? null, $def['description'] ?? null, 200, $retired_desc);
     $raw_row = (is_array($raw_tools) && isset($raw_tools[$id]) && is_array($raw_tools[$id])) ? $raw_tools[$id] : null;
+    // 관리자 저장본에 아직 없는 새 도구는 기본 설정의 검색용 제목·설명을 쓴다
+    if ($raw_row === null && isset($def['meta'])) {
+      $row['meta'] = $def['meta'];
+    }
     if ($raw_row === null || !array_key_exists('badge', $raw_row)) {
       $row['badge'] = fill_empty_lang_map($row['badge'] ?? null, $def['badge'] ?? null, 48);
     } else {

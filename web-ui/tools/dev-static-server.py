@@ -411,6 +411,8 @@ def merge_default_tool_display(tools, defaults, raw_tools=None):
         row["subtitle"] = fill_empty_lang_map(row.get("subtitle"), defn.get("subtitle"), 80, retired_sub)
         row["description"] = fill_empty_lang_map(row.get("description"), defn.get("description"), 200, retired_desc)
         raw_row = raw_tools.get(tool_id) if raw_tools and isinstance(raw_tools.get(tool_id), dict) else None
+        if raw_row is None and defn.get("meta"):
+            row["meta"] = defn["meta"]
         if raw_row is None or "badge" not in raw_row:
             row["badge"] = fill_empty_lang_map(row.get("badge"), defn.get("badge"), 48)
         else:
