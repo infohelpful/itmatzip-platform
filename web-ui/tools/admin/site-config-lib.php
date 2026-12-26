@@ -13,6 +13,7 @@ const DEFAULT_ADS_CLIENT = 'ca-pub-2088466558007407';
 const ALLOWED_TOOL_IDS = array(
   'silence-remover',
   'auto-subtitle',
+  'motion-graphic',
   'vocal-remover',
   'audio-join',
   'image-enhancer',

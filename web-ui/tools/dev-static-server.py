@@ -67,6 +67,7 @@ ALLOWED_TOOL_IDS = frozenset(
     {
         "silence-remover",
         "auto-subtitle",
+        "motion-graphic",
         "vocal-remover",
         "audio-join",
         "image-enhancer",
@@ -87,6 +88,7 @@ ALLOWED_TOOL_IDS = frozenset(
 ALLOWED_TOOL_ID_ORDER = (
     "silence-remover",
     "auto-subtitle",
+    "motion-graphic",
     "vocal-remover",
     "audio-join",
     "image-enhancer",

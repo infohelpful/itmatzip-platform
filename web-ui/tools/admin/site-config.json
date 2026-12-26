@@ -177,6 +177,59 @@
         "units": {}
       }
     },
+    "motion-graphic": {
+      "title": {
+        "ko": "모션그래픽도구",
+        "en": "Motion Graphic Tool",
+        "ja": "モーショングラフィックツール",
+        "zh": "动态图形工具"
+      },
+      "subtitle": {
+        "ko": "참고 영상 스타일 · AI 설계",
+        "en": "Reference style · AI design",
+        "ja": "参考動画のスタイル · AI設計",
+        "zh": "参考视频风格 · AI 设计"
+      },
+      "description": {
+        "ko": "마음에 드는 영상의 스타일을 AI가 분석해 내 영상과 자막에 맞는 모션그래픽을 설계합니다. 제작과 MP4 저장은 내 PC에서 합니다.",
+        "en": "AI studies the style of videos you like and designs motion graphics for your video and subtitles. Your PC builds the MP4.",
+        "ja": "気に入った動画のスタイルをAIが分析し、動画と字幕に合うモーショングラフィックスを設計します。制作とMP4保存はPC内で行います。",
+        "zh": "AI 分析你喜欢的视频风格，为你的视频和字幕设计动态图形，并在你的电脑上制作并保存 MP4。"
+      },
+      "badge": {
+        "ko": "AI",
+        "en": "AI",
+        "ja": "AI",
+        "zh": "AI"
+      },
+      "meta": {
+        "ko": {
+          "title": "",
+          "description": "",
+          "keywords": ""
+        },
+        "en": {
+          "title": "",
+          "description": "",
+          "keywords": ""
+        },
+        "ja": {
+          "title": "",
+          "description": "",
+          "keywords": ""
+        },
+        "zh": {
+          "title": "",
+          "description": "",
+          "keywords": ""
+        }
+      },
+      "ogImage": "/assets/og/motion-graphic.png",
+      "adsense": {
+        "client": "",
+        "units": {}
+      }
+    },
     "vocal-remover": {
       "title": {
         "ko": "Vocal Remover",

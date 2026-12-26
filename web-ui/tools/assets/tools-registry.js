@@ -43,6 +43,19 @@ export const TOOLS = [
     tags: ["자막", "subtitle", "whisper", "srt", "전사", "ffmpeg", "영상"],
   },
   {
+    id: "motion-graphic",
+    href: "motion-graphic/",
+    title: "모션그래픽도구",
+    subtitle: "참고 영상 스타일 · AI 설계",
+    description:
+      "마음에 드는 영상의 스타일을 AI가 분석해 내 영상과 자막에 맞는 모션그래픽을 설계합니다. 제작과 MP4 저장은 내 PC에서 합니다.",
+    icon: "🎬",
+    accent: "#8b5cf6",
+    available: true,
+    badge: "AI",
+    tags: ["모션그래픽", "motion graphic", "자막", "유튜브", "편집", "타이포", "remotion", "claude", "ai"],
+  },
+  {
     id: "vocal-remover",
     href: "vocal-remover/",
     title: "Vocal Remover",

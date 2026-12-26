@@ -2,6 +2,7 @@
   var KNOWN_TOOL_IDS = [
     "silence-remover",
     "auto-subtitle",
+    "motion-graphic",
     "vocal-remover",
     "image-enhancer",
     "background-remover",

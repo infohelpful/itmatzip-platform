@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <script src="../common/site-runtime.js?v=44"></script>
+  <script src="../common/site-runtime.js?v=45"></script>
   <meta http-equiv="Permissions-Policy" content="local-network-access=*">
   <title>AI 모션그래픽 - 모션그래픽도구 | ItMatZip</title>
   <meta name="description" content="참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다. 영상은 업로드되지 않습니다.">
   <meta name="keywords" content="모션그래픽, 모션그래픽 자동, Remotion, MCP, Claude, 유튜브 편집, 키네틱 타이포, 자막 모션">
-  <meta name="robots" content="noindex,nofollow"> <!-- 개발 중: 공개 전까지 검색 제외 -->
+  <meta name="robots" content="index,follow">
   <link rel="canonical" href="https://tools.itmatzip.com/motion-graphic/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ko_KR">
   <meta property="og:site_name" content="ItMatZip Tools">
   <meta property="og:title" content="AI 모션그래픽 - 모션그래픽도구 | ItMatZip">
-  <meta property="og:description" content="영상과 SRT 자막으로 AI가 모션그래픽을 설계하고, 로컬 엔진이 바로 적용·렌더링합니다.">
+  <meta property="og:description" content="참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다.">
   <meta property="og:url" content="https://tools.itmatzip.com/motion-graphic/">
   <meta property="og:image" content="https://tools.itmatzip.com/assets/og/motion-graphic.png">
   <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
   <meta property="og:image:alt" content="ItMatZip Tools">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI 모션그래픽 - 모션그래픽도구 | ItMatZip">
-  <meta name="twitter:description" content="영상과 SRT 자막으로 AI가 모션그래픽을 설계하고, 로컬 엔진이 바로 적용·렌더링합니다.">
+  <meta name="twitter:description" content="참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다.">
   <meta name="twitter:image" content="https://tools.itmatzip.com/assets/og/motion-graphic.png">
   <script type="application/ld+json">
 {
@@ -33,7 +33,7 @@
       "name": "모션그래픽도구",
       "alternateName": "Motion Graphic Tool",
       "url": "https://tools.itmatzip.com/motion-graphic/",
-      "description": "영상과 SRT 자막으로 AI가 모션그래픽을 설계하고, 로컬 Remotion 엔진이 바로 적용·렌더링합니다.",
+      "description": "참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Windows",
       "inLanguage": "ko",
@@ -295,9 +295,9 @@
     <h2 data-i18n="guide.h2">참고 영상의 스타일로, 자막에 맞는 모션그래픽을 만듭니다</h2>
     <p class="tool-guide-lead" data-i18n="guide.lead">마음에 드는 영상 파일을 넣으면 내 PC의 에이전트와 AI(Claude Code·Codex·Antigravity)가 전체를 분석해 색·구도·움직임을 배웁니다. 그다음 자막을 읽고 장면마다 순수 그래픽으로 만들지, 제품컷이나 사진을 함께 쓸지 먼저 정한 뒤 장면을 새로 설계합니다. 정해진 틀에 글자만 바꿔 넣지 않습니다.</p>
     <ol>
-      <li data-i18n="guide.how1"><strong>불러오기.</strong> 촬영한 영상과 SRT 자막을 고릅니다.</li>
+      <li data-i18n="guide.how1"><strong>불러오기.</strong> 촬영한 영상이나 음원을 고릅니다. SRT 자막이 없으면 음성을 인식해 자막을 만듭니다.</li>
       <li data-i18n="guide.how2"><strong>참고 영상.</strong> 따라 하고 싶은 영상 파일을 5개까지 넣습니다. 맨 위가 메인입니다.</li>
-      <li data-i18n="guide.how3"><strong>설계.</strong> 「설계」를 누르면 참고 영상 분석, 소스 판단, 장면 설계가 이어집니다. 장면마다 왜 그 소스를 골랐는지 볼 수 있고, 소스를 바꾸면 그 장면만 다시 만듭니다.</li>
+      <li data-i18n="guide.how3"><strong>설계.</strong> 「설계」를 누르면 참고 영상 분석, 소스 판단, 자료 찾기, 장면 설계, 화면 점검이 이어집니다. 장면마다 왜 그 소스를 골랐는지 볼 수 있고, 소스를 바꾸면 그 장면만 다시 만듭니다.</li>
       <li data-i18n="guide.how4"><strong>확인 · 내보내기.</strong> 미리보기에서 확인하고 「MP4 내보내기」를 누르면 끝날 때 알림이 뜹니다.</li>
     </ol>
   </section>
@@ -316,7 +316,7 @@
   <script type="module" src="../common/ai-setup-panel.js?v=11-lna29"></script>
   <script type="module" src="../common/agent-update-boot.js?v=4-lna29"></script>
   <script src="../common/site-guard.js?v=23"></script>
-  <script src="../silence-remover/mobile-only.js?v=8"></script>
+  <script src="../silence-remover/mobile-only.js?v=11"></script>
   <script type="module" src="script.js?v=29"></script>
 </body>
 </html>
