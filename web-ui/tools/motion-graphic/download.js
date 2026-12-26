@@ -12,7 +12,7 @@ if (host === "127.0.0.1" || host === "localhost" || host === "::1") {
 
 const API = "/api/tools/motion-graphic";
 const AUTO_START_SEC = 3;
-const SS = { pid: "motion-graphic:dl-project", output: "motion-graphic:dl-output", name: "motion-graphic:dl-name", encoder: "motion-graphic:dl-encoder" };
+const SS = { pid: "motion-graphic:dl-project", output: "motion-graphic:dl-output", name: "motion-graphic:dl-name", encoder: "motion-graphic:dl-encoder", warning: "motion-graphic:dl-warning" };
 const t = (key, fallback) => (typeof window.itzT === "function" ? window.itzT(key, fallback) : fallback);
 
 const elStatus = document.getElementById("dl-status");
@@ -75,6 +75,8 @@ async function init() {
   if (s.name) parts.push(`${t("dlSource", "원본")}: ${s.name}`);
   if (s.encoder) parts.push(`${t("dlEncoder", "인코더")}: ${s.encoder === "h264_nvenc" ? "NVENC (GPU)" : "x264 (CPU)"}`);
   if (s.output) parts.push(s.output);
+  const warning = sessionStorage.getItem(SS.warning) || "";
+  if (warning) parts.unshift(`⚠ ${warning}`);
   elMeta.textContent = parts.join(" · ");
   if (!(await agentOk())) {
     setStatus(MSG_HELPER_NEED_APP(), "err");

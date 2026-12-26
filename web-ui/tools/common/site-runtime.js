@@ -1699,8 +1699,8 @@
       return;
     }
     var src = runtimeScriptSrc();
-    var href = "common/i18n/" + id + ".js?v=32";
-    if (src) href = src.replace(/site-runtime\.js[^/]*$/, "i18n/" + id + ".js?v=34");
+    var href = "common/i18n/" + id + ".js?v=35";
+    if (src) href = src.replace(/site-runtime\.js[^/]*$/, "i18n/" + id + ".js?v=35");
     var el = document.createElement("script");
     el.src = href;
     el.onload = function () {

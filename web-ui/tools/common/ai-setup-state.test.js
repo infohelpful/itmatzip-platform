@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { TOOLS, setupRows, setupGatePhase, running, failed, jobProgress } from './ai-setup-state.js';
 
-test('all nine AI sites have a tool-specific setup definition', () => {
-  assert.equal(Object.keys(TOOLS).length, 9);
+test('all AI sites have a tool-specific setup definition', () => {
+  assert.equal(Object.keys(TOOLS).length, 10);
   for (const [id, config] of Object.entries(TOOLS)) {
     assert.ok(config.base.startsWith('/api/tools/'), id);
     assert.ok(config.parts.length > 0, id);

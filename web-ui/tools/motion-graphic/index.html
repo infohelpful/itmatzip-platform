@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <script src="../common/site-runtime.js?v=43"></script>
+  <script src="../common/site-runtime.js?v=44"></script>
   <meta http-equiv="Permissions-Policy" content="local-network-access=*">
   <title>AI 모션그래픽 - 모션그래픽도구 | ItMatZip</title>
-  <meta name="description" content="영상과 SRT 자막을 Claude·Codex·Antigravity MCP로 분석해 모션그래픽 설계서를 만들고, 로컬 Remotion 엔진으로 바로 적용·MP4 렌더링합니다. 영상은 업로드되지 않습니다.">
+  <meta name="description" content="참고 영상의 스타일을 분석해 내 영상과 자막에 맞는 모션그래픽을 AI가 설계하고, 내 PC에서 MP4로 만듭니다. 영상은 업로드되지 않습니다.">
   <meta name="keywords" content="모션그래픽, 모션그래픽 자동, Remotion, MCP, Claude, 유튜브 편집, 키네틱 타이포, 자막 모션">
   <meta name="robots" content="noindex,nofollow"> <!-- 개발 중: 공개 전까지 검색 제외 -->
   <link rel="canonical" href="https://tools.itmatzip.com/motion-graphic/">
@@ -54,7 +54,7 @@
   </script>
   <link rel="icon" type="image/x-icon" sizes="16x16" href="../favicon-16x16.ico">
   <link rel="icon" type="image/x-icon" sizes="32x32" href="../favicon-32x32.ico">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=19">
   <link rel="stylesheet" href="../silence-remover/mobile-only.css?v=3">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
   <link rel="stylesheet" href="../common/tool-guide.css?v=7">
@@ -71,7 +71,6 @@
       <div class="mg-top__right">
         <div id="connection-status" class="mg-chip" role="status">에이전트 연결 확인 중…</div>
         <div id="bin-readiness" class="mg-chip">Premotion · 준비 확인 중</div>
-        <button type="button" id="btn-prepare" class="mg-btn mg-btn--ghost mg-btn--sm" data-i18n="prepare">환경 준비</button>
       </div>
     </header>
 
@@ -79,26 +78,49 @@
       <!-- 왼쪽 사이드바 -->
       <aside class="mg-side">
         <div class="mg-side__scroll">
-          <section class="mg-side__sec mg-side__sec--ai">
-            <div class="mg-side__h"><span data-i18n="aiPickTitle">설계할 AI 선택</span></div>
-            <div class="mg-ai" id="ai-clients" role="radiogroup"></div>
-            <p class="mg-note" id="ai-hint" data-i18n="aiHint">내 PC에 로그인된 AI CLI를 씁니다.</p>
-          </section>
-
           <section class="mg-side__sec">
-            <div class="mg-side__h"><span data-i18n="styleTitle">디자인 스타일</span></div>
-            <div class="mg-styles" id="style-list" role="radiogroup"></div>
-            <p class="mg-note" id="style-hint" data-i18n="styleHint">기본은 「새 디자인」: 영상 내용에 맞게 AI 가 색·배경·움직임을 새로 만듭니다. 이전 작업과 결이 비슷하면 아래 버튼으로 그 디자인을 골라 같은 분위기로 만드세요.</p>
-          </section>
-
-          <section class="mg-side__sec">
-            <div class="mg-side__h"><span data-i18n="mediaTitle">소재 (이미지·아이콘)</span></div>
-            <div class="mg-media" id="media-opts" role="radiogroup">
-              <label class="mg-radio"><input type="radio" name="media" value="photo" checked><span><b data-i18n="mediaPhoto">실사 사진 + 로고</b><small data-i18n="mediaPhotoNote">웹에서 사진·로고·스크린샷을 검색해 받아 씁니다 (출처·라이선스는 credits.json 에 기록)</small></span></label>
-              <label class="mg-radio"><input type="radio" name="media" value="logo"><span><b data-i18n="mediaLogo">로고만</b><small data-i18n="mediaLogoNote">회사·제품 로고만 받고, 사진 자리는 영상 화면 캡처로 채웁니다</small></span></label>
-              <label class="mg-radio"><input type="radio" name="media" value="emoji"><span><b data-i18n="mediaEmoji">이모지 · 글자만</b><small data-i18n="mediaEmojiNote">웹에서 아무것도 받지 않습니다. 아이콘은 이모지, 사진 자리는 영상 화면 캡처</small></span></label>
-              <label class="mg-radio"><input type="radio" name="media" value="video"><span><b data-i18n="mediaVideo">사진 + 짧은 영상</b><small data-i18n="mediaVideoNote">Commons 영상과 Pexels 클립을 검색하고, 없으면 사진·원본 화면으로 대체합니다</small></span></label>
+            <div class="mg-side__h"><span data-i18n="srcTitle3">① 촬영한 영상 · 음원 · 자막</span></div>
+            <div class="mg-paths">
+              <div class="mg-path">
+                <span class="mg-path__tag" data-i18n="videoTag">영상·음원</span>
+                <input type="text" id="video-path" spellcheck="false" autocomplete="off" data-i18n-placeholder="videoPh" placeholder="영상(MP4·MOV) 또는 음원(MP3·WAV·M4A) 경로">
+                <button type="button" id="btn-pick-video" class="mg-btn mg-btn--ghost mg-btn--sm" data-i18n="browse">찾아보기</button>
+              </div>
+              <div class="mg-path">
+                <span class="mg-path__tag mg-path__tag--srt" data-i18n="srtTag">SRT 자막</span>
+                <input type="text" id="srt-name" readonly data-i18n-placeholder="srtPh" placeholder="없으면 음성을 인식해 만듭니다 · 같은 이름의 .srt 는 자동 인식">
+                <label class="mg-btn mg-btn--ghost mg-btn--sm" for="srt-file" data-i18n="browse">찾아보기</label>
+                <input type="file" id="srt-file" accept=".srt" hidden>
+              </div>
+              <button type="button" id="btn-load" class="mg-btn mg-btn--primary mg-btn--sm" data-i18n="load">불러오기</button>
+              <select id="recent" class="mg-select" aria-label="최근 프로젝트"><option value="" data-i18n="recent">최근 프로젝트</option></select>
             </div>
+          </section>
+
+          <section class="mg-side__sec">
+            <div class="mg-side__h"><span data-i18n="refTitle">② 참고 영상</span> <small id="ref-count"></small></div>
+            <ol class="mg-refs" id="ref-list"></ol>
+            <button type="button" id="btn-ref" class="mg-btn mg-btn--ghost mg-btn--sm" disabled data-i18n="refAdd">＋ 참고 영상 추가</button>
+            <p class="mg-note" data-i18n="refHint">내 PC에 있는 영상 파일의 색·구도·움직임을 따라 합니다. 영상 전체를 분석합니다. 맨 위가 메인이고, 나머지는 메인에 없는 장면 방식만 보탭니다.</p>
+            <p class="mg-note" data-i18n="refNotice">사용할 권한이 있는 영상만 추가하세요. 대표 화면이 선택한 AI 서비스로 전송됩니다.</p>
+          </section>
+
+          <section class="mg-side__sec mg-side__sec--ai">
+            <div class="mg-side__h"><span data-i18n="aiPickTitle">③ AI 선택</span></div>
+            <div class="mg-ai" id="ai-clients" role="radiogroup"></div>
+            <label class="mg-field mg-ai-model"><span data-i18n="aiModel">모델</span>
+              <select id="ai-model"><option value="" data-i18n="aiModelDefault">기본 모델</option></select>
+            </label>
+            <label class="mg-field mg-ai-model"><span data-i18n="aiEffort">노력</span>
+              <select id="ai-effort">
+                <option value="" data-i18n="aiEffortAuto">자동 (작업에 맞게)</option>
+                <option value="low" data-i18n="aiEffortLow">낮음 (빠름)</option>
+                <option value="medium" data-i18n="aiEffortMedium">보통</option>
+                <option value="high" data-i18n="aiEffortHigh">높음</option>
+                <option value="xhigh" data-i18n="aiEffortXhigh">매우 높음 (느림)</option>
+              </select>
+            </label>
+            <p class="mg-note" id="ai-hint" data-i18n="aiHint">내 PC에 로그인된 AI CLI를 씁니다. 요금은 각 AI 구독에서 나갑니다.</p>
           </section>
 
           <section class="mg-side__sec">
@@ -106,19 +128,16 @@
             <input type="file" id="uimg-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
             <button type="button" id="btn-uimg" class="mg-btn mg-btn--ghost mg-btn--sm" disabled data-i18n="uimgAdd">＋ 이미지 올리기</button>
             <ul class="mg-uimg" id="uimg-list"></ul>
-            <p class="mg-note" data-i18n="uimgHint">가지고 있는 사진·캡처를 올려 두고, 「자막에 넣기」로 원하는 자막 구간에 크게 보여줄 수 있습니다. (PNG·JPG·WEBP·GIF, 한 장 10MB까지)</p>
+            <p class="mg-note" data-i18n="uimgHint">사진·제품컷·캡처를 올려 두면 AI 가 직접 보고 맞는 장면에 씁니다. 배경이 투명한 PNG 는 제품컷으로 씁니다. (PNG·JPG·WEBP·GIF, 한 장 10MB까지)</p>
+            <div class="mg-cut" id="cut-row" hidden>
+              <span id="cut-state"></span>
+              <button type="button" id="btn-cut" class="mg-btn mg-btn--ghost mg-btn--sm" hidden data-i18n="cutInstall">설치</button>
+            </div>
           </section>
 
           <section class="mg-side__sec">
-            <div class="mg-side__h"><span data-i18n="paramTitle">설계 파라미터</span></div>
-            <div class="mg-param">
-              <label class="mg-param__row"><span data-i18n="gapLabel">효과 최소 간격</span><b id="gap-value">3.0s</b></label>
-              <input type="range" id="gap" min="1" max="8" step="0.5" value="3">
-              <label class="mg-check"><input type="checkbox" id="opt-still" checked> <span data-i18n="optStill">정지 화면 구간은 FULL 자동 전환</span></label>
-              <label class="mg-check"><input type="checkbox" checked disabled> <span data-i18n="optSafe">하단 자막 영역 자동 회피</span></label>
-            </div>
             <details class="mg-dir">
-              <summary><span data-i18n="dirTitle">구간 지시</span> <small data-i18n="optional">(선택)</small></summary>
+              <summary><span data-i18n="dirTitle">④ 구간 지시</span> <small data-i18n="optional">(선택)</small></summary>
               <textarea id="directives" rows="7" maxlength="20000" data-i18n-placeholder="dirPh" placeholder="0 ~ 41초 오프닝 배경 제거하고 전면 모션그래픽&#10;41~45초 로고 — 효과 금지&#10;45초~2분6초 설명 — 확대·하이라이트만, 메일 주소 블러"></textarea>
               <div class="mg-dir__row">
                 <label class="mg-btn mg-btn--ghost mg-btn--sm" for="dir-file" data-i18n="dirLoad">.txt 불러오기</label>
@@ -132,7 +151,7 @@
             <dl class="mg-stat" id="stat-grid">
               <div><dt data-i18n="stDuration">영상 길이</dt><dd id="st-duration">-</dd></div>
               <div><dt data-i18n="stSubs">SRT 자막</dt><dd id="st-subs">-</dd></div>
-              <div><dt data-i18n="stSegs">설계 구간</dt><dd id="st-segs">0개</dd></div>
+              <div><dt data-i18n="stSegs">장면</dt><dd id="st-segs">0개</dd></div>
               <div><dt data-i18n="stRes">해상도 / FPS</dt><dd id="st-res">-</dd></div>
               <div><dt data-i18n="stDesign">설계서 상태</dt><dd id="st-design">대기</dd></div>
               <div><dt data-i18n="stApply">모션 적용</dt><dd id="st-apply">미적용</dd></div>
@@ -141,9 +160,11 @@
         </div>
 
         <div class="mg-steps">
-          <button type="button" id="btn-design" class="mg-step" disabled><b>①</b> <span data-i18n="stepDesign">AI 모션 설계서 생성</span></button>
-          <button type="button" id="btn-apply" class="mg-step" disabled><b>②</b> <span data-i18n="stepApply">설계 확인 · 미리보기 열기</span></button>
-          <button type="button" id="btn-render" class="mg-step" disabled><b>③</b> <span data-i18n="stepRender">MP4 영상 내보내기</span></button>
+          <button type="button" id="btn-design" class="mg-step" disabled><b>⑤</b> <span data-i18n="stepDesign">설계</span></button>
+          <button type="button" id="btn-fresh" class="mg-step mg-step--sub" hidden data-i18n="stepRedesign">처음부터 다시 설계</button>
+          <p id="long-hint" class="mg-long" hidden></p>
+          <button type="button" id="btn-apply" class="mg-step" disabled hidden><span data-i18n="stepApply">설계 적용 (이전 방식 설계서)</span></button>
+          <button type="button" id="btn-render" class="mg-step" disabled><b>⑥</b> <span data-i18n="stepRender">MP4 내보내기</span></button>
           <button type="button" id="btn-open-dir" class="mg-step mg-step--sub" disabled data-i18n-title="openDirTip" title="설계서·받은 이미지·분석 파일이 있는 프로젝트 폴더를 탐색기로 엽니다">📁 <span data-i18n="openDir">프로젝트 폴더 열기</span></button>
         </div>
       </aside>
@@ -155,40 +176,36 @@
           <div class="editor-ad mg-ad" id="editor-ad-below-export" aria-label="광고"></div>
         </div>
 
-        <div class="mg-paths">
-          <div class="mg-path">
-            <span class="mg-path__tag" data-i18n="videoTag">영상 파일</span>
-            <input type="text" id="video-path" spellcheck="false" autocomplete="off" data-i18n-placeholder="videoPh" placeholder="MP4 / MOV 파일 경로 — 찾아보기로 선택">
-            <button type="button" id="btn-pick-video" class="mg-btn mg-btn--ghost mg-btn--sm" data-i18n="browse">찾아보기</button>
-          </div>
-          <div class="mg-path">
-            <span class="mg-path__tag mg-path__tag--srt" data-i18n="srtTag">SRT 자막</span>
-            <input type="text" id="srt-name" readonly data-i18n-placeholder="srtPh" placeholder="같은 이름의 .srt 는 자동 인식 · 또는 직접 선택">
-            <label class="mg-btn mg-btn--ghost mg-btn--sm" for="srt-file" data-i18n="browse">찾아보기</label>
-            <input type="file" id="srt-file" accept=".srt" hidden>
-          </div>
-          <button type="button" id="btn-load" class="mg-btn mg-btn--primary mg-btn--sm" data-i18n="load">불러오기</button>
-          <select id="recent" class="mg-select" aria-label="최근 프로젝트"><option value="" data-i18n="recent">최근 프로젝트</option></select>
-        </div>
-
         <div class="mg-bar">
           <span class="mg-tc" id="tc">00:00:00:00</span>
           <span class="mg-bar__sep">|</span>
-          <span class="mg-bar__msg" id="step-msg">1단계: 영상(MP4)과 자막(SRT)을 불러오세요.</span>
+          <span class="mg-bar__msg" id="step-msg">3단계: 영상(MP4)과 자막(SRT)을 불러오세요.</span>
           <span class="mg-bar__job" id="job-msg"></span>
           <button type="button" id="btn-job-cancel" class="mg-btn mg-btn--danger mg-btn--sm" hidden data-i18n="cancel">중지</button>
           <div class="mg-view" role="tablist">
-            <button type="button" class="mg-view__btn is-on" data-view="design" data-i18n="viewDesign">설계서 보기</button>
-            <button type="button" class="mg-view__btn" data-view="preview" data-i18n="viewPreview">모션 적용 미리보기</button>
+            <button type="button" class="mg-view__btn is-on" data-view="design" data-i18n="viewDesign">설계서</button>
+            <button type="button" class="mg-view__btn" data-view="preview" data-i18n="viewPreview">미리보기</button>
           </div>
         </div>
 
         <div class="mg-work" id="work">
+          <!-- 1단계: AI 연결 확인 (연결 전에는 아래 단계로 갈 수 없다) -->
+          <section class="mg-gate" id="ai-gate" aria-labelledby="ai-gate-title" hidden>
+            <div class="mg-gate__card">
+              <h2 id="ai-gate-title"></h2>
+              <p class="mg-gate__sub" id="ai-gate-sub" role="status" aria-live="polite"></p>
+              <ul class="mg-gate__list" id="ai-gate-list"></ul>
+              <div class="mg-gate__acts">
+                <a class="mg-btn mg-btn--primary" id="ai-gate-open" target="_blank" rel="noopener noreferrer" data-i18n="gateOpen">AI 연결 설정 열기</a>
+                <button type="button" class="mg-btn mg-btn--ghost" id="ai-gate-retry" data-i18n="gateRetry">다시 확인</button>
+              </div>
+            </div>
+          </section>
           <!-- 비어 있을 때 -->
           <button type="button" class="mg-drop" id="drop">
             <span class="mg-drop__icon">↑</span>
-            <b data-i18n="dropTitle">영상(MP4)과 자막(SRT)을 불러오세요</b>
-            <span data-i18n="dropSub">클릭하면 영상 파일을 고릅니다. 같은 이름의 .srt 는 자동으로 찾고, 영상은 서버로 올라가지 않습니다.</span>
+            <b data-i18n="dropTitle">영상이나 음원을 불러오세요</b>
+            <span data-i18n="dropSub">클릭하면 파일을 고릅니다. 음원만 넣으면 1920x1080 화면을 새로 만듭니다. 자막이 없으면 음성을 인식하고(처음 한 번 약 1.7GB 를 받습니다), 파일은 서버로 올라가지 않습니다.</span>
           </button>
           <div class="mg-jobpanel" id="job-panel" hidden role="status" aria-live="polite">
             <div class="mg-jobpanel__card">
@@ -207,14 +224,10 @@
 
           <!-- 설계서 -->
           <section class="mg-doc" id="doc" hidden>
-            <div class="mg-doc__summary">
+            <div class="mg-refstyle" id="ref-style"></div>
+            <div class="mg-doc__summary" id="doc-summary">
               <div class="mg-doc__stats" id="doc-stats"></div>
               <div class="mg-doc__bar" id="doc-bar"></div>
-              <div class="mg-doc__legend">
-                <span><i class="is-FULL"></i>FULL <small data-i18n="legFull">배경 제거 → 전면 MG</small></span>
-                <span><i class="is-OVERLAY"></i>OVERLAY <small data-i18n="legOver">원본 + 확대·하이라이트</small></span>
-                <span><i class="is-NONE"></i>NONE <small data-i18n="legNone">손대지 않음</small></span>
-              </div>
             </div>
             <ol class="mg-doc__list" id="doc-list"></ol>
           </section>
@@ -228,7 +241,7 @@
                   <div class="mg-layer" id="fx-root"></div>
                 </div>
                 <div class="mg-layer" id="full-root"></div>
-                <div class="mg-pv__off" id="pv-off" hidden data-i18n="pvOff">아직 적용 전 — 원본만 보입니다. 「② 설계대로 모션그래픽 적용」을 누르세요.</div>
+                <div class="mg-pv__off" id="pv-off" hidden data-i18n="pvOff">아직 적용 전이라 원본만 보입니다. 「설계 적용」을 누르세요.</div>
               </div>
             </div>
             <div class="mg-pv__nav">
@@ -246,22 +259,13 @@
 
         <div class="mg-edit">
           <span class="mg-edit__target" id="edit-target" data-i18n="editNone">선택 대상: 없음</span>
-          <label class="mg-check mg-edit__fetch" data-i18n-title="fetchMoreTip" title="이미지·로고가 부실하면 웹에서 더 받아 보강합니다 (소재 방식 설정과 상관없이)"><input type="checkbox" id="edit-fetch"> <span data-i18n="fetchMore">자료 더 받기</span></label>
-          <input type="text" id="edit-input" maxlength="1000" data-i18n-placeholder="editPh" placeholder="미리보기 타임라인을 드래그해 시간 범위를 고른 뒤 요청을 적으세요 (예: 이 부분은 풀 모션으로 / 설정창을 확대하고 다음 항목으로 이동)" disabled>
-          <button type="button" id="btn-edit" class="mg-btn mg-btn--primary mg-btn--sm" disabled data-i18n="editBtn">이 구간만 수정</button>
+          <input type="text" id="edit-input" maxlength="1000" data-i18n-placeholder="editPh" placeholder="장면을 고르거나 타임라인을 드래그해 범위를 고른 뒤 요청을 적으세요 (예: 용량 차이를 블록 개수로 보여줘)" disabled>
+          <button type="button" id="btn-edit" class="mg-btn mg-btn--primary mg-btn--sm" disabled data-i18n="editBtn">이 장면만 수정</button>
         </div>
       </main>
     </div>
   </div>
 
-  <dialog id="style-dialog" class="mg-dialog">
-    <div class="mg-dialog__head">
-      <b data-i18n="styleDialogTitle">이전 작업에서 디자인 선택</b>
-      <button type="button" id="style-dialog-close" class="mg-btn mg-btn--ghost mg-btn--sm" data-i18n="close">닫기</button>
-    </div>
-    <p class="mg-note" data-i18n="styleDialogNote">지금까지 만든 작업입니다. 왼쪽 색이 그 작업의 디자인이고, 고르면 이번 영상도 그 디자인으로 만듭니다.</p>
-    <ul class="mg-dialog__list" id="style-history"></ul>
-  </dialog>
   <dialog id="uimg-dialog" class="mg-dialog">
     <div class="mg-dialog__head">
       <b data-i18n="uimgDialogTitle">이 이미지를 넣을 자막</b>
@@ -272,7 +276,7 @@
       <label class="mg-field"><span data-i18n="uimgFrom">시작 자막</span><select id="uimg-from"></select></label>
       <label class="mg-field"><span data-i18n="uimgTo">끝 자막 (같은 자막이면 그대로)</span><select id="uimg-to"></select></label>
       <label class="mg-field"><span data-i18n="uimgCaption">화면에 쓸 설명 (비우면 자막 문장)</span><input type="text" id="uimg-caption" maxlength="30"></label>
-      <p class="mg-note" data-i18n="uimgPlaceNote">그 자막이 나오는 동안 이 이미지가 풀 화면 장면으로 바뀝니다. 비율은 그대로 유지되고, 앞뒤 구간은 건드리지 않습니다.</p>
+      <p class="mg-note" data-i18n="uimgPlaceNote">그 자막에 걸친 장면을 AI 가 이 이미지를 주인공으로 다시 설계합니다. 다른 장면은 그대로 둡니다.</p>
       <button type="button" id="uimg-place" class="mg-btn" data-i18n="uimgPlace">이 자막에 넣기</button>
     </div>
   </dialog>
@@ -288,13 +292,13 @@
 
   <section class="tool-guide mg-guide" aria-label="모션그래픽도구 안내">
     <p class="tool-guide-kicker">Motion Graphic</p>
-    <h2 data-i18n="guide.h2">영상과 자막만 넣으면, 설계부터 MP4 까지 한 화면에서</h2>
-    <p class="tool-guide-lead" data-i18n="guide.lead">내 PC의 에이전트가 영상의 화면 움직임을 재고, 내 PC의 AI(Claude Code·Codex·Antigravity)가 고른 스타일 프리셋으로 구간별 모션그래픽 설계서를 씁니다. 설계서는 고정된 장면 템플릿에 문구와 타이밍만 채우는 방식이라 빠르고, 미리보기와 최종 MP4 가 같은 코드로 그려집니다.</p>
+    <h2 data-i18n="guide.h2">참고 영상의 스타일로, 자막에 맞는 모션그래픽을 만듭니다</h2>
+    <p class="tool-guide-lead" data-i18n="guide.lead">마음에 드는 영상 파일을 넣으면 내 PC의 에이전트와 AI(Claude Code·Codex·Antigravity)가 전체를 분석해 색·구도·움직임을 배웁니다. 그다음 자막을 읽고 장면마다 순수 그래픽으로 만들지, 제품컷이나 사진을 함께 쓸지 먼저 정한 뒤 장면을 새로 설계합니다. 정해진 틀에 글자만 바꿔 넣지 않습니다.</p>
     <ol>
-      <li data-i18n="guide.how1"><strong>불러오기.</strong> 영상과 SRT 를 고르면 정지 구간·화면 급변·로고 위치를 분석합니다.</li>
-      <li data-i18n="guide.how2"><strong>설계.</strong> 스타일 프리셋과 AI 를 고르고 ①을 누르면 FULL / OVERLAY / NONE 구간과 장면·문구·타이밍이 담긴 설계서가 나옵니다.</li>
-      <li data-i18n="guide.how3"><strong>수정.</strong> 마음에 안 드는 구간을 고르거나 미리보기에서 그 시점으로 가서 「타이밍 0.5초 당겨줘」처럼 적으면 그 구간만 고칩니다.</li>
-      <li data-i18n="guide.how4"><strong>적용 · 내보내기.</strong> ②로 미리보기를 확인하고 ③을 누르면 렌더가 끝날 때 알림이 뜹니다.</li>
+      <li data-i18n="guide.how1"><strong>불러오기.</strong> 촬영한 영상과 SRT 자막을 고릅니다.</li>
+      <li data-i18n="guide.how2"><strong>참고 영상.</strong> 따라 하고 싶은 영상 파일을 5개까지 넣습니다. 맨 위가 메인입니다.</li>
+      <li data-i18n="guide.how3"><strong>설계.</strong> 「설계」를 누르면 참고 영상 분석, 소스 판단, 장면 설계가 이어집니다. 장면마다 왜 그 소스를 골랐는지 볼 수 있고, 소스를 바꾸면 그 장면만 다시 만듭니다.</li>
+      <li data-i18n="guide.how4"><strong>확인 · 내보내기.</strong> 미리보기에서 확인하고 「MP4 내보내기」를 누르면 끝날 때 알림이 뜹니다.</li>
     </ol>
   </section>
 
@@ -308,10 +312,11 @@
 
   <script type="module" src="../common/site-modal-boot.js?v=4"></script>
   <link rel="stylesheet" href="../common/ai-setup-panel.css?v=4">
-  <script type="module" src="../common/ai-setup-panel.js?v=10-lna29"></script>
+  <script>window.__itzSetupHold = true; /* 1단계(AI 연결 확인)가 끝나면 script.js 가 풀어 설치를 시작한다 */</script>
+  <script type="module" src="../common/ai-setup-panel.js?v=11-lna29"></script>
   <script type="module" src="../common/agent-update-boot.js?v=4-lna29"></script>
   <script src="../common/site-guard.js?v=23"></script>
   <script src="../silence-remover/mobile-only.js?v=8"></script>
-  <script type="module" src="script.js?v=18"></script>
+  <script type="module" src="script.js?v=29"></script>
 </body>
 </html>

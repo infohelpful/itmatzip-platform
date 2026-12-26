@@ -5,9 +5,10 @@
  *  - full(FULL 장면)은 그 위에 원본 해상도 좌표로 그리고 CSS scale 로 화면에 맞춘다
  */
 import { composeFrame, UNITLESS } from "./mg-core.js?v=8";
+import { composeV3, drawCanvas } from "./mg3-core.js?v=4";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const SVG_TAGS = new Set(["svg", "path", "circle", "rect", "line", "polyline", "polygon", "g", "defs", "linearGradient", "stop"]);
+const SVG_TAGS = new Set(["svg", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon", "g", "defs", "linearGradient", "stop"]);
 
 function cssName(key) {
   if (key.startsWith("Webkit")) return `-webkit-${cssName(key.slice(6).replace(/^./, (m) => m.toLowerCase()))}`;
@@ -59,6 +60,18 @@ function build(node, ctx) {
     applyStyle(video, node.s);
     return video;
   }
+  if (node.t === "canvas") {
+    // 같은 그림이면 다시 그리지 않는다 (블록 13만 개는 한 장에 0.1초가 든다)
+    const key = JSON.stringify([node.a, node.s]);
+    if (ctx.canvas.key === key) return ctx.canvas.el;
+    const canvas = document.createElement("canvas");
+    canvas.width = node.a.width;
+    canvas.height = node.a.height;
+    applyStyle(canvas, node.s);
+    drawCanvas(canvas, node.a);
+    Object.assign(ctx.canvas, { key, el: canvas });
+    return canvas;
+  }
   const isSvg = SVG_TAGS.has(node.t);
   const el = isSvg ? document.createElementNS(SVG_NS, node.t) : document.createElement(node.t);
   applyStyle(el, node.s);
@@ -84,6 +97,7 @@ export class DesignRenderer {
     this.lastKey = "";
     this.enabled = true;
     this.videoPool = new Map();
+    this.canvas = { key: "", el: null }; // 마지막으로 그린 많은 개체 그림
   }
 
   render(design, frame, revisionKey = "", playing = false) {
@@ -97,8 +111,8 @@ export class DesignRenderer {
     this.lastKey = key;
     const W = design.width || 1920;
     const H = design.height || 1080;
-    const state = composeFrame(design, frame, { w: W, h: H });
-    const ctx = { frame, fps: design.fps?.value || 30, playing, videoPool: this.videoPool, used: new Set() };
+    const state = (design.version === 3 ? composeV3 : composeFrame)(design, frame, { w: W, h: H });
+    const ctx = { frame, fps: design.fps?.value || 30, playing, videoPool: this.videoPool, used: new Set(), canvas: this.canvas };
     const { s, ox, oy } = state.zoom;
     this.zoomBox.style.transform = s === 1 && !ox && !oy ? "" : `translate(${(-ox / W) * 100}%, ${(-oy / H) * 100}%) scale(${s})`;
     this.fxRoot.replaceChildren(...state.fx.map((node) => build(node, ctx)).filter(Boolean));

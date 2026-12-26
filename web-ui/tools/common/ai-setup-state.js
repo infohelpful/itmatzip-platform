@@ -1,4 +1,5 @@
 /** UI-independent AI installation registry and status normalization. */
+// inline: 설치 중에도 화면을 덮지 않고 오른쪽 아래 설치 현황만 보여준다 (화면이 스스로 필요한 단계를 막는 도구용)
 // 에이전트 1.7.14 이하는 binaries.runtime 을 보내지 않음 (Demucs·diffq 가 곧 실행 환경)
 const vocalRuntimeReady = d => typeof d?.binaries?.runtime === 'boolean' ? d.binaries.runtime : !!d?.binaries?.demucs && !!d?.binaries?.diffq;
 
@@ -12,7 +13,7 @@ export const TOOLS = {
   'create-music': { name: 'Create Music', base: '/api/tools/create-music', status: '/readiness?quick=1', job: '/prepare', parts: [['all_ready', 'ACE-Step 실행 환경·AI 모델']], ready: d => !!d.all_ready },
   'magic-eraser': { name: 'MagicEraser', base: '/api/tools/magic-eraser', status: '/readiness', job: '/prepare', parts: [['torch', 'PyTorch'], ['pip_stack', 'LaMa 실행 환경'], ['model_ready', 'LaMa AI 모델']], ready: d => !!d.binaries?.torch && !!d.binaries?.pip_stack && !!d.binaries?.model_ready },
   'voice-changer': { name: 'Voice Changer', base: '/api/tools/voice-changer', status: '/readiness', job: '/prepare', parts: [['ffmpeg', 'FFmpeg'], ['torch', 'PyTorch'], ['pip_stack', 'Seed-VC 실행 환경'], ['source_ready', 'Seed-VC 소스'], ['model_ready', 'Seed-VC AI 모델']], ready: d => !!d.binaries?.ffmpeg && !!d.binaries?.torch && !!d.binaries?.pip_stack && !!d.binaries?.source_ready && !!d.binaries?.model_ready },
-  'motion-graphic': { name: '모션그래픽도구', base: '/api/tools/motion-graphic', status: '/readiness', job: '/prepare', parts: [['ffmpeg', 'FFmpeg'], ['node', 'Node.js 포터블'], ['premotion_core', 'Premotion 엔진 (Remotion)'], ['browser', '렌더 브라우저']], ready: d => !!d.binaries?.ready },
+  'motion-graphic': { name: '모션그래픽도구', base: '/api/tools/motion-graphic', status: '/readiness', job: '/prepare', parts: [['ffmpeg', 'FFmpeg'], ['node', 'Node.js 포터블'], ['premotion_core', 'Premotion 엔진 (Remotion)'], ['browser', '렌더 브라우저']], inline: true, ready: d => ['ffmpeg', 'node', 'premotion_core', 'browser'].every(key => !!d.binaries?.[key]) },
   'watermark-remover': { name: 'Fixed Area Remover', base: '/api/tools/watermark-remover', status: '/readiness', job: '/prepare', parts: [['torch', 'PyTorch'], ['pip_stack', 'ProPainter 실행 환경'], ['source_ready', 'ProPainter 소스'], ['model_ready', 'ProPainter AI 모델']], ready: d => !!d.binaries?.torch && !!d.binaries?.pip_stack && !!d.binaries?.source_ready && !!d.binaries?.model_ready },
 };
 

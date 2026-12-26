@@ -1,6 +1,6 @@
 /**
- * 모션그래픽도구 화면 — 영상+SRT → 스타일 프리셋 → ① AI 설계서 → (수정 요청) → ② 설계대로 적용(미리보기) → ③ MP4 내보내기.
- * 미리보기는 mg-core.js composeFrame 을 그대로 그리므로 최종 MP4 와 같은 화면이다.
+ * 모션그래픽도구 화면 — 촬영 영상+자막 → 참고 영상 → 설계(스타일 분석·소스 판단·장면 설계) → 수정 → MP4 내보내기.
+ * 미리보기는 mg3-core.js composeV3 을 그대로 그리므로 최종 MP4 와 같은 화면이다. (v2 설계서는 보기와 내보내기만 된다)
  */
 import {
   applyConnectionStatusDot,
@@ -14,12 +14,12 @@ import {
   showInstallAgentDialog,
   startConnectionMonitor,
 } from "../common/bridge.js?v=lna30";
-import { AGENT_PICK_VIDEO } from "../common/agent-pick-endpoints.js";
+import { AGENT_PICK_VIDEO, AGENT_PICK_SUBTITLE_MEDIA } from "../common/agent-pick-endpoints.js";
 import { showAdSense } from "../common/adsense.js?v=12";
 import { agentInstallDialogOptions } from "../common/agent-install-ui.js?v=lna22";
 import { AGENT_PORT } from "../common/agent-endpoints.js";
-import { TEMPLATE_META, findSegment, resolveStyle } from "./mg-core.js?v=8";
-import { DesignRenderer } from "./mg-renderer.js?v=5";
+import { findSegment } from "./mg-core.js?v=8";
+import { DesignRenderer } from "./mg-renderer.js?v=8";
 
 configureBridge({
   origin:
@@ -30,13 +30,24 @@ configureBridge({
 });
 
 const API = "/api/tools/motion-graphic";
-const LS = { media: "motion-graphic:media", last: "motion-graphic:last-project", style: "motion-graphic:style", ai: "motion-graphic:ai-client", gap: "motion-graphic:gap", still: "motion-graphic:still" };
-const SS = { pid: "motion-graphic:dl-project", output: "motion-graphic:dl-output", name: "motion-graphic:dl-name", encoder: "motion-graphic:dl-encoder" };
+const LS = { last: "motion-graphic:last-project", ai: "motion-graphic:ai-client", model: "motion-graphic:ai-model", effort: "motion-graphic:ai-effort" };
+const SS = { pid: "motion-graphic:dl-project", output: "motion-graphic:dl-output", name: "motion-graphic:dl-name", encoder: "motion-graphic:dl-encoder", warning: "motion-graphic:dl-warning" };
+const LONG_SEC = 180; // 이보다 길면 시작하기 전에 걸리는 시간을 알린다
+const SCENE_SEC = 5; // 장면 하나의 평균 길이
+const WORK_RATE = 7; // 영상 1초를 설계하는 데 걸리는 시간(초). 12분 37초 영상 실측: 참고 영상 분석부터 점검까지 약 80분
 const AI_LABEL = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
-const TPL = Object.fromEntries(TEMPLATE_META.map((m) => [m.id, m]));
 
 const t = (key, fallback) => (typeof window.itzT === "function" ? window.itzT(key, fallback) : fallback);
 const $ = (id) => document.getElementById(id);
+/** 장면 소스: 색은 설계서·타임라인에서 같이 쓴다 */
+const SOURCES = { GRAPHIC: "#2f9bff", PRODUCT: "#22c3a6", PHOTO: "#f5a524", VIDEO: "#f0627e", SOURCE: "#7c6cff", NONE: "#64748b" };
+const sourceName = (id) => ({
+  GRAPHIC: t("srcGraphic", "순수 그래픽"), PRODUCT: t("srcProduct", "제품컷 + 그래픽"), PHOTO: t("srcPhoto", "외부 사진 + 그래픽"),
+  VIDEO: t("srcVideo", "외부 영상 + 그래픽"), SOURCE: t("srcScreen", "내 원본 화면"), NONE: t("srcNone", "원본 그대로"),
+}[id] || id);
+/** 참고 영상 분석에서 쓰는 장면 종류 → 같은 색 */
+const MIX = { graphic: "GRAPHIC", product: "PRODUCT", photo: "PHOTO", video: "VIDEO", screen: "SOURCE", logo: "NONE" };
+const isV3 = () => st.design?.version === 3;
 const lsGet = (k) => {
   try {
     return localStorage.getItem(k);
@@ -53,32 +64,42 @@ const lsSet = (k, v) => {
 };
 
 const els = {
-  connection: $("connection-status"), readiness: $("bin-readiness"), prepare: $("btn-prepare"),
-  styleList: $("style-list"), styleDialog: $("style-dialog"), styleHistory: $("style-history"), styleClose: $("style-dialog-close"), aiClients: $("ai-clients"), aiHint: $("ai-hint"), gap: $("gap"), gapValue: $("gap-value"), optStill: $("opt-still"),
+  connection: $("connection-status"), readiness: $("bin-readiness"),
+  refList: $("ref-list"), refCount: $("ref-count"), btnRef: $("btn-ref"), refStyle: $("ref-style"), docSummary: $("doc-summary"), aiClients: $("ai-clients"), aiHint: $("ai-hint"), aiModel: $("ai-model"), aiEffort: $("ai-effort"),
   directives: $("directives"), dirFile: $("dir-file"),
   stDuration: $("st-duration"), stSubs: $("st-subs"), stSegs: $("st-segs"), stRes: $("st-res"), stDesign: $("st-design"), stApply: $("st-apply"),
-  btnDesign: $("btn-design"), btnApply: $("btn-apply"), btnRender: $("btn-render"), btnOpenDir: $("btn-open-dir"),
-  btnUimg: $("btn-uimg"), uimgFile: $("uimg-file"), uimgList: $("uimg-list"), uimgDialog: $("uimg-dialog"), uimgClose: $("uimg-close"), uimgPreview: $("uimg-preview"), uimgFrom: $("uimg-from"), uimgTo: $("uimg-to"), uimgCaption: $("uimg-caption"), uimgPlace: $("uimg-place"),
+  btnDesign: $("btn-design"), btnFresh: $("btn-fresh"), longHint: $("long-hint"), btnApply: $("btn-apply"), btnRender: $("btn-render"), btnOpenDir: $("btn-open-dir"),
+  btnUimg: $("btn-uimg"), cutRow: $("cut-row"), cutState: $("cut-state"), btnCut: $("btn-cut"), uimgFile: $("uimg-file"), uimgList: $("uimg-list"), uimgDialog: $("uimg-dialog"), uimgClose: $("uimg-close"), uimgPreview: $("uimg-preview"), uimgFrom: $("uimg-from"), uimgTo: $("uimg-to"), uimgCaption: $("uimg-caption"), uimgPlace: $("uimg-place"),
   videoPath: $("video-path"), pickVideo: $("btn-pick-video"), srtFile: $("srt-file"), srtName: $("srt-name"), load: $("btn-load"), recent: $("recent"),
   tc: $("tc"), stepMsg: $("step-msg"), jobMsg: $("job-msg"), jobCancel: $("btn-job-cancel"),
+  aiGate: $("ai-gate"), aiGateTitle: $("ai-gate-title"), aiGateSub: $("ai-gate-sub"), aiGateList: $("ai-gate-list"), aiGateOpen: $("ai-gate-open"), aiGateRetry: $("ai-gate-retry"),
   work: $("work"), drop: $("drop"), initProgress: $("init-progress"), initBar: $("init-bar"), initText: $("init-text"),
   doc: $("doc"), docStats: $("doc-stats"), docBar: $("doc-bar"), docList: $("doc-list"),
   preview: $("preview"), stage: $("stage"), zoomBox: $("zoom-box"), video: $("video"), fxRoot: $("fx-root"), fullRoot: $("full-root"), pvOff: $("pv-off"),
   play: $("btn-play"), segPrev: $("seg-prev"), segCur: $("seg-cur"), segNext: $("seg-next"), subNow: $("sub-now"), tl: $("tl"), tlCanvas: $("tl-canvas"),
   jobPanel: $("job-panel"), jobTitle: $("job-title"), jobSub: $("job-sub"), jobSteps: $("job-steps"), jobHint: $("job-hint"), jobStop: $("btn-job-stop"),
-  editFetch: $("edit-fetch"), editTarget: $("edit-target"), editInput: $("edit-input"), editBtn: $("btn-edit"),
+  editTarget: $("edit-target"), editInput: $("edit-input"), editBtn: $("btn-edit"),
   renderOverlay: $("render-loading"), renderStep: $("render-step"), renderPct: $("render-percent"), renderBar: $("render-bar"), renderCancel: $("btn-render-cancel"),
 };
 
 const st = {
   agentOk: false,
+  agentOld: "", // 새 화면을 못 쓰는 옛 에이전트의 버전
   ready: false,
-  media: ["photo", "logo", "emoji", "video"].includes(lsGet(LS.media)) ? lsGet(LS.media) : "photo",
-  styleRef: lsGet(LS.style) || null, // 보관함 디자인 id (없으면 새 디자인)
-  styles: [],
+  refs: [], // 참고 영상 (첫 번째가 메인)
+  refMax: 5,
   aiClients: [],
+  aiLoaded: false,
+  aiTimer: 0,
+  probed: new Set(), // 이 화면에서 이미 시험 질문을 보낸 AI
+  modelsLoaded: false,
+  ffmpegOk: false,
+  installFailed: false,
+  watching: false, // 설치 진행을 지켜보는 중
   uimgs: [], // 내가 올린 이미지
   aiClient: lsGet(LS.ai) || null,
+  aiModel: "",
+  aiEffort: ["low", "medium", "high", "xhigh"].includes(lsGet(LS.effort)) ? lsGet(LS.effort) : "",
   pid: null,
   project: null,
   analysis: null,
@@ -86,6 +107,7 @@ const st = {
   subs: [],
   waveform: [],
   design: null,
+  resume: null, // 중간에 멈춘 설계 {stage, done, total, directives}
   view: "design",
   sel: null,
   job: null,
@@ -131,151 +153,418 @@ function seekFrame(frame) {
   els.video.currentTime = (frame + 0.5) / fps();
 }
 
-/* ── 준비 상태 ────────────────────────────────────────────────────── */
+/* ── 에이전트 버전 확인 ─────────────────────────────────────────────── */
+
+/** 이 화면이 쓰는 기능(참고 영상, 장면 설계 등)이 처음 들어간 에이전트 버전 */
+const MIN_AGENT_VERSION = "1.7.59";
+
+function olderThan(installed, minimum) {
+  const a = String(installed).split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const b = minimum.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return false;
+}
+
+/** 옛 에이전트는 연결된 것으로 치지 않는다. 어느 단계도 시작하지 않고 업데이트를 안내한다. */
+function setAgent(detail) {
+  if (detail?.ok && detail.agentVersion) st.agentOld = olderThan(detail.agentVersion, MIN_AGENT_VERSION) ? detail.agentVersion : "";
+  st.agentOk = Boolean(detail?.ok) && !st.agentOld;
+}
+
+/** 닫았던 업데이트 창(agent-update-boot.js)이 다시 뜨도록 새로 연다. */
+function askUpdateAgain() {
+  try {
+    Object.keys(sessionStorage).filter((k) => k.startsWith("itz-agent-update-shown:")).forEach((k) => sessionStorage.removeItem(k));
+  } catch { /* 저장소를 못 쓰면 그냥 새로고침 */ }
+  window.location.reload();
+}
+
+/* ── 1단계 AI 연결 · 2단계 자동 설치 ──────────────────────────────── */
+
+const AI_SETTINGS_URL = `http://127.0.0.1:${AGENT_PORT}/settings/ai-mcp`;
+
+/** 상태값을 보내지 않는 옛 에이전트(1.7.58 이하)는 설치·로그인만 보고 판단한다. */
+function aiState(c) {
+  if (c.state) return c.state;
+  if (!c.installed) return "not_installed";
+  return c.logged_in === false ? "login_required" : "ready";
+}
+
+const aiReady = () => st.aiClients.some((c) => aiState(c) === "ready");
+const pickedAiReady = () => st.aiClients.some((c) => c.id === st.aiClient && aiState(c) === "ready");
+/** 파일 추가(3단계)는 AI 연결과 FFmpeg 만 있으면 된다. 나머지 설치는 뒤에서 계속된다. */
+const canAddFiles = () => st.agentOk && aiReady() && st.ffmpegOk;
+
+function aiStateText(state) {
+  return {
+    ready: t("stReady", "연결됨"),
+    checking: t("stChecking", "확인 중…"),
+    unverified: t("stUnverified", "눌러서 확인"),
+    not_installed: t("stNotInstalled", "설치 안 됨"),
+    not_configured: t("stNotConfigured", "MCP 설정 안 됨"),
+    login_required: t("stLogin", "로그인 필요"),
+    quota: t("stQuota", "사용 한도 초과"),
+    unknown: t("stUnknown", "상태를 확인하지 못함"),
+    error: t("stError", "응답 없음"),
+  }[state] || state;
+}
+
+function renderAiGate() {
+  if (st.agentOld) {
+    els.aiGate.hidden = false;
+    els.drop.hidden = true;
+    els.aiGateTitle.textContent = t("oldTitle", "에이전트를 업데이트해 주세요");
+    els.aiGateSub.textContent = t("oldSub", "이 화면은 ItMatZip 에이전트 {min} 이상에서 동작합니다. 지금 설치된 버전은 {now}입니다.").replace("{min}", MIN_AGENT_VERSION).replace("{now}", st.agentOld);
+    els.aiGateList.replaceChildren();
+    els.aiGateOpen.hidden = true;
+    els.aiGateRetry.textContent = t("oldUpdate", "업데이트하기");
+    return;
+  }
+  els.aiGateOpen.hidden = false;
+  els.aiGateRetry.textContent = t("gateRetry", "다시 확인");
+  const show = st.agentOk && st.aiLoaded && !aiReady() && !st.pid;
+  els.aiGate.hidden = !show;
+  if (show) els.drop.hidden = true;
+  else if (!st.pid && els.initProgress.hidden) els.drop.hidden = false;
+  if (!show) return;
+  const busy = st.aiClients.some((c) => ["checking", "unverified"].includes(aiState(c)));
+  els.aiGateTitle.textContent = busy ? t("gateChecking", "AI 연결을 확인하고 있습니다") : t("gateTitle", "먼저 AI를 하나 연결해 주세요");
+  els.aiGateSub.textContent = busy
+    ? t("gateCheckingSub", "처음에는 30초쯤 걸릴 수 있습니다. 끝나면 자동으로 넘어갑니다.")
+    : t("gateSub", "셋 중 하나만 연결하면 됩니다. 설정을 마치고 돌아오면 자동으로 넘어갑니다.");
+  els.aiGateList.replaceChildren(
+    ...st.aiClients.map((c) => {
+      const state = aiState(c);
+      const li = document.createElement("li");
+      li.className = state === "ready" ? "is-ready" : ["checking", "unverified"].includes(state) ? "is-checking" : "";
+      const name = document.createElement("b");
+      name.textContent = AI_LABEL[c.id] || c.id;
+      const text = document.createElement("span");
+      text.textContent = aiStateText(state);
+      li.append(name, text);
+      if (["quota", "error"].includes(state)) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "mg-btn mg-btn--ghost mg-btn--sm";
+        b.textContent = t("gateTest", "다시 시험");
+        b.addEventListener("click", () => void probeAi(c.id));
+        li.append(b);
+      }
+      if (c.message && state !== "ready") {
+        const why = document.createElement("small");
+        why.textContent = c.message;
+        li.append(why);
+      }
+      return li;
+    }),
+  );
+  els.aiGateOpen.href = AI_SETTINGS_URL;
+}
+
+async function probeAi(client) {
+  try {
+    applyAiClients(await requestAgent({ method: "POST", path: `${API}/ai/check`, json: { client } }));
+  } catch (err) {
+    showError(err);
+  }
+}
 
 async function checkReadiness() {
   const data = await requestAgent({ method: "GET", path: `${API}/readiness` });
   const b = data?.binaries || {};
   st.ready = Boolean(b.ready);
+  st.ffmpegOk = Boolean(b.ffmpeg);
+  st.diskFree = b.disk_free_gb;
   els.readiness.className = `mg-chip ${st.ready ? "is-info" : "is-warn"}`;
   els.readiness.textContent = st.ready ? t("readyOk", "Premotion · FFmpeg 준비됨") : t("needEnv", "Premotion · 환경 준비 필요");
-  els.prepare.hidden = st.ready;
+  updateSteps();
+  if (!st.ready && aiReady()) void watchInstall();
+}
+
+/** 제품 사진 배경 지우기: 배경 제거 도구의 엔진이 있으면 쓴다. 용량이 커서 사용자가 누를 때만 설치한다. */
+const CUT_API = "/api/tools/background-remover";
+
+async function checkCutout() {
+  try {
+    const d = await requestAgent({ method: "GET", path: `${CUT_API}/readiness` });
+    if (!d?.ok) throw new Error();
+    const ready = Boolean(d.binaries?.model_ready && d.binaries?.pip_stack);
+    const size = d.pytorch?.gpu_detected ? "3.8GB" : "0.7GB";
+    els.cutState.textContent = ready
+      ? t("cutReady", "제품 사진 배경 지우기 · 준비됨")
+      : `${t("cutMissing", "제품 사진 배경 지우기 · 설치 안 됨 (없어도 설계됩니다)")} · ${size}`;
+    els.btnCut.hidden = ready;
+    els.btnCut.disabled = false;
+    els.cutRow.hidden = false;
+    if (!ready) {
+      const s = await requestAgent({ method: "GET", path: `${CUT_API}/prepare/status` });
+      if (!["not_started", "idle", "ready", "failed"].includes(s?.phase || "idle")) void watchCutout();
+    }
+  } catch {
+    els.cutRow.hidden = true;
+  }
+}
+
+async function watchCutout() {
+  if (st.cutWatching) return;
+  st.cutWatching = true;
+  els.btnCut.disabled = true;
+  let misses = 0;
+  try {
+    while (misses < 5) {
+      try {
+        const s = await requestAgent({ method: "GET", path: `${CUT_API}/prepare/status` });
+        misses = 0;
+        if (s.phase === "failed") throw Object.assign(new Error(s.message || t("cutFail", "배경 지우기 설치 실패")), { final: true });
+        if (s.phase === "ready") break;
+        els.cutState.textContent = `${t("cutInstalling", "배경 지우기 설치 중")} ${Math.round(s.progress || 0)}%`;
+      } catch (err) {
+        if (err.final) { showError(err); break; }
+        misses += 1; // 잠깐 끊겨도 계속 지켜본다
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  } finally {
+    st.cutWatching = false;
+  }
+  void checkCutout();
+}
+
+els.btnCut.addEventListener("click", async () => {
+  els.btnCut.disabled = true;
+  try {
+    await requestAgent({ method: "POST", path: `${CUT_API}/prepare` });
+    void watchCutout();
+  } catch (err) {
+    showError(err);
+    els.btnCut.disabled = false;
+  }
+});
+
+/** 설치는 공용 설치 패널이 시작한다. 여기서는 끝날 때까지 지켜보며 진행률을 보이고 다음 단계를 연다. */
+async function watchInstall() {
+  if (st.watching) return;
+  st.watching = true;
+  try {
+    while (st.agentOk && !st.ready) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const s = await requestAgent({ method: "GET", path: `${API}/prepare/status` });
+        await checkReadiness();
+        if (st.ready) break;
+        const free = st.diskFree != null ? ` · ${t("diskFree", "남은 공간")} ${st.diskFree}GB` : "";
+        st.installFailed = s.phase === "failed";
+        updateSteps();
+        if (/^(installing|downloading)/.test(s.phase || "")) {
+          els.readiness.textContent = `${t("installing", "Premotion 설치 중")} ${Math.round(s.progress || 0)}%${free}`;
+        } else if (s.phase === "failed") {
+          els.readiness.textContent = t("prepFail", "환경 준비 실패");
+          els.readiness.title = s.message || "";
+        }
+      } catch {
+        /* 잠깐 끊겨도 계속 지켜본다 */
+      }
+    }
+  } finally {
+    st.watching = false;
+  }
+}
+
+/* ── 참고 영상 · AI ────────────────────────────────────────────── */
+
+async function loadReferences() {
+  try {
+    setReferences(st.pid ? await requestAgent({ method: "GET", path: `${API}/project/${st.pid}/references` }) : { items: [] });
+  } catch {
+    setReferences({ items: [] });
+  }
+}
+
+function setReferences(data) {
+  st.refs = data.items || [];
+  st.refMax = data.max || st.refMax;
+  renderReferences();
+  renderRefStyle();
+  if (st.pid && !st.design) renderDoc(); // 「참고 영상을 추가해 주세요」 안내가 남지 않게
   updateSteps();
 }
 
-async function runPrepare() {
-  setAgentLongOperationActive(true);
+async function addReference() {
+  const picked = await requestAgent({ method: "POST", path: AGENT_PICK_VIDEO });
+  const path = picked?.video_path || picked?.path || "";
+  if (path) setReferences(await requestAgent({ method: "POST", path: `${API}/project/${st.pid}/references`, json: { path } }));
+}
+
+async function orderReferences(keys) {
   try {
-    await requestAgent({ method: "POST", path: `${API}/prepare?force=true` });
-    for (;;) {
-      const s = await requestAgent({ method: "GET", path: `${API}/prepare/status` });
-      els.readiness.textContent = `${Math.round(s.progress || 0)}% · ${s.message || ""}`;
-      if (s.phase === "ready" || s.phase === "failed") {
-        if (s.phase === "failed") showError(s.message);
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-  } finally {
-    setAgentLongOperationActive(false);
-    await checkReadiness().catch(() => {});
+    setReferences(await requestAgent({ method: "POST", path: `${API}/project/${st.pid}/references/order`, json: { keys } }));
+  } catch (err) {
+    showError(err);
+    void loadReferences();
   }
 }
 
-/* ── 스타일 프리셋 · AI ────────────────────────────────────────────── */
+function smallButton(text, title, onClick, disabled = false) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "mg-btn mg-btn--ghost mg-btn--sm";
+  b.textContent = text;
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.disabled = disabled;
+  b.addEventListener("click", onClick);
+  return b;
+}
 
-async function loadStyles() {
+function renderReferences() {
+  const running = st.job?.state === "running";
+  const keys = st.refs.map((x) => x.key);
+  els.refCount.textContent = st.refs.length ? `${st.refs.length} / ${st.refMax}` : "";
+  els.refList.replaceChildren(
+    ...st.refs.map((x, i) => {
+      const li = document.createElement("li");
+      li.className = i ? "" : "is-main";
+      li.innerHTML = '<div class="mg-refs__top"><em></em><b></b></div><div class="mg-refs__bot"><small></small></div>';
+      li.querySelector("em").textContent = i ? t("refSub", "보조") : t("refMain", "메인");
+      li.querySelector("b").textContent = x.name;
+      li.querySelector("b").title = x.path;
+      const state = x.analyzed ? t("refDone", "분석됨") : x.exists ? t("refWait", "설계할 때 분석") : t("refGone", "파일을 찾을 수 없음");
+      const small = li.querySelector("small");
+      small.textContent = `${fmtSec(x.duration).replace(/\.\d+$/, "")} · ${state}`;
+      small.classList.toggle("is-warn", !x.exists && !x.analyzed);
+      li.querySelector(".mg-refs__bot").append(
+        smallButton("↑", t("refUp", "위로 (맨 위가 메인)"), () => {
+          const next = [...keys];
+          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+          void orderReferences(next);
+        }, !i || running),
+        smallButton("✕", t("refRemove", "목록에서 빼기"), () => void orderReferences(keys.filter((k) => k !== x.key)), running),
+      );
+      return li;
+    }),
+  );
+  els.btnRef.disabled = !st.pid || !st.agentOk || running || st.refs.length >= st.refMax;
+}
+
+/** 분석 결과: 색 · 소스 비중 · 대표 화면 6장. 무엇을 배웠는지 사용자가 눈으로 확인한다. */
+function renderRefStyle() {
+  els.refStyle.replaceChildren(
+    ...st.refs.filter((x) => x.style).map((x) => {
+      const box = document.createElement("div");
+      box.className = "mg-refstyle__item";
+      box.innerHTML = '<div class="mg-refstyle__head"><em></em><b></b><span class="mg-refstyle__sw"></span></div><p></p><div class="mg-mix"></div><div class="mg-mix__names"></div><div class="mg-refstyle__covers"></div>';
+      box.querySelector("em").textContent = x.key === st.refs[0].key ? t("refMain", "메인") : t("refSub", "보조");
+      box.querySelector("b").textContent = x.name;
+      box.querySelector("p").textContent = x.style.summary || "";
+      box.querySelector(".mg-refstyle__sw").replaceChildren(...["bg", "bg2", "primary", "second", "highlight", "danger", "text"].map((k) => {
+        const i = document.createElement("i");
+        i.style.background = x.style.palette?.[k] || "";
+        i.title = x.style.palette?.[k] || "";
+        return i;
+      }));
+      const mix = Object.entries(x.style.sourceMix || {}).filter(([, v]) => v >= 0.005);
+      box.querySelector(".mg-mix").replaceChildren(...mix.map(([k, v]) => {
+        const i = document.createElement("i");
+        i.style.cssText = `flex:${v} 1 0;background:${SOURCES[MIX[k]]}`;
+        return i;
+      }));
+      box.querySelector(".mg-mix__names").replaceChildren(...mix.map(([k, v]) => mixName(MIX[k], `${Math.round(v * 100)}%`)));
+      box.querySelector(".mg-refstyle__covers").replaceChildren(...(x.style.covers || []).map((name) => {
+        const img = document.createElement("img");
+        img.src = `${getAgentOrigin()}${API}/references/${x.key}/${encodeURIComponent(name)}`;
+        img.alt = "";
+        img.loading = "lazy";
+        return img;
+      }));
+      return box;
+    }),
+  );
+}
+
+function mixName(source, value) {
+  const span = document.createElement("span");
+  const dot = document.createElement("i");
+  dot.style.background = SOURCES[source];
+  span.append(dot, `${sourceName(source)} ${value}`);
+  return span;
+}
+
+els.aiModel.addEventListener("change", () => {
+  st.aiModel = els.aiModel.value;
+  if (st.aiClient) lsSet(`${LS.model}:${st.aiClient}`, st.aiModel);
+});
+
+els.aiEffort.value = st.aiEffort;
+els.aiEffort.addEventListener("change", () => {
+  st.aiEffort = els.aiEffort.value;
+  lsSet(LS.effort, st.aiEffort);
+});
+
+async function loadAiClients(refresh = false) {
   try {
-    st.styles = (await requestAgent({ method: "GET", path: `${API}/styles?exclude=${encodeURIComponent(st.pid || "")}` })).styles || [];
+    applyAiClients(await requestAgent({ method: "GET", path: `${API}/ai/clients${refresh ? "?refresh=true" : ""}` }));
   } catch {
-    st.styles = [];
+    applyAiClients({ clients: st.aiClients, refreshing: true });
   }
-  if (st.styleRef && !st.styles.some((x) => x.id === st.styleRef)) st.styleRef = null;
-  renderStyles();
 }
 
-function swatch(x, cls = "") {
-  const wrap = document.createElement("div");
-  wrap.className = `mg-hist__colors ${cls}`;
-  const tile = document.createElement("div");
-  tile.className = "mg-hist__tile";
-  tile.style.background = `linear-gradient(135deg, ${x.colors.deep}, ${x.colors.bg})`;
-  tile.style.color = x.colors.accent;
-  tile.style.boxShadow = `0 0 10px ${x.colors.primary}66`;
-  tile.textContent = "Aa";
-  const chips = document.createElement("div");
-  chips.className = "mg-hist__chips";
-  chips.innerHTML = ["bg", "primary", "sky", "accent"].map((k) => `<i style="background:${x.colors[k]}"></i>`).join("");
-  wrap.append(tile, chips);
-  return wrap;
-}
-
-function historyMeta(x) {
-  const date = x.created ? x.created.slice(0, 10) : "";
-  const dur = x.duration_sec ? ` · ${fmtSec(x.duration_sec).replace(/\.\d+$/, "")}` : "";
-  return `${x.style_name}${date ? ` · ${date}` : ""}${dur}`;
-}
-
-function renderStyles() {
-  const cur = st.styleRef ? st.styles.find((x) => x.id === st.styleRef) : null;
-  const newCard = document.createElement("button");
-  newCard.type = "button";
-  newCard.className = `mg-style mg-style--new${cur ? "" : " is-on"}`;
-  newCard.setAttribute("role", "radio");
-  newCard.setAttribute("aria-checked", cur ? "false" : "true");
-  newCard.innerHTML = '<div class="mg-style__mock"><span class="mg-style__tile">✨</span><span class="mg-style__txt"><b></b><small></small></span></div>';
-  newCard.querySelector("b").textContent = t("styleNew", "새 디자인 (AI 가 영상에 맞게 생성)");
-  newCard.querySelector("small").textContent = t("styleNewNote", "색·배경·움직임을 이번 영상만의 것으로");
-  newCard.addEventListener("click", () => {
-    st.styleRef = null;
-    lsSet(LS.style, "");
-    renderStyles();
-  });
-  const nodes = [newCard];
-  if (cur) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "mg-hist is-on";
-    card.append(swatch(cur));
-    const txt = document.createElement("div");
-    txt.innerHTML = '<div class="mg-hist__name"></div><div class="mg-hist__meta"></div>';
-    txt.querySelector(".mg-hist__name").textContent = cur.name;
-    txt.querySelector(".mg-hist__meta").textContent = `${t("styleSelected", "선택한 디자인")} · ${historyMeta(cur)}`;
-    card.append(txt);
-    card.title = t("styleClear", "누르면 새 디자인으로 되돌립니다");
-    card.addEventListener("click", () => newCard.click());
-    nodes.push(card);
+function applyAiClients(data) {
+  const before = st.aiClient;
+  const wasReady = aiReady();
+  st.aiClients = data?.clients || [];
+  st.aiLoaded = true;
+  const usable = st.aiClients.filter((c) => aiState(c) === "ready").map((c) => c.id);
+  // 저장된 선택이 아직 확인 중일 수 있으므로, 확실히 못 쓸 때만 다른 AI 로 바꾼다
+  const mine = st.aiClients.find((c) => c.id === st.aiClient);
+  if (!mine || !["ready", "checking", "unverified"].includes(aiState(mine)) || (usable.length && aiState(mine) !== "ready" && !wasReady)) {
+    st.aiClient = usable[0] || mine?.id || null;
   }
-  const pick = document.createElement("button");
-  pick.type = "button";
-  pick.className = "mg-btn mg-btn--ghost mg-btn--sm mg-style-pick";
-  pick.textContent = t("stylePick", "이전 작업에서 선택 ▸");
-  pick.addEventListener("click", () => void openStyleDialog());
-  nodes.push(pick);
-  els.styleList.replaceChildren(...nodes);
-}
-
-async function openStyleDialog() {
-  await loadStyles();
-  const list = els.styleHistory;
-  if (!st.styles.length) {
-    list.innerHTML = `<li class="mg-hist__empty">${t("styleNone", "아직 만든 작업이 없습니다.")}</li>`;
-  } else {
-    list.replaceChildren(
-      ...st.styles.map((x) => {
-        const li = document.createElement("li");
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = `mg-hist${x.id === st.styleRef ? " is-on" : ""}`;
-        b.append(swatch(x));
-        const txt = document.createElement("div");
-        txt.innerHTML = '<div class="mg-hist__name"></div><div class="mg-hist__meta"></div>';
-        txt.querySelector(".mg-hist__name").textContent = x.name;
-        txt.querySelector(".mg-hist__meta").textContent = historyMeta(x);
-        b.append(txt);
-        b.addEventListener("click", () => {
-          st.styleRef = x.id;
-          lsSet(LS.style, x.id);
-          renderStyles();
-          els.styleDialog.close();
-        });
-        li.append(b);
-        return li;
-      }),
-    );
-  }
-  els.styleDialog.showModal();
-}
-
-async function loadAiClients() {
-  try {
-    st.aiClients = (await requestAgent({ method: "GET", path: `${API}/ai/clients` })).clients || [];
-  } catch {
-    st.aiClients = [];
-  }
-  const installed = st.aiClients.filter((c) => c.installed).map((c) => c.id);
-  if (!installed.includes(st.aiClient)) st.aiClient = installed[0] || null;
   renderAiClients();
+  renderAiGate();
+  updateSteps();
+  if (before !== st.aiClient || !els.aiModel.options.length || !st.modelsLoaded) {
+    st.modelsLoaded = true;
+    void loadAiModels();
+  }
+  // 로그인 여부를 알려주지 않는 AI 는, 고른 상태이거나 쓸 수 있는 AI 가 없을 때만 짧은 시험 질문으로 확인한다
+  const unverified = st.aiClients.find((c) => aiState(c) === "unverified" && (c.id === st.aiClient || !usable.length));
+  if (unverified && !st.probed.has(unverified.id)) {
+    st.probed.add(unverified.id);
+    void probeAi(unverified.id);
+  }
+  if (aiReady()) {
+    window.__itzSetupHold = false; // 1단계 통과 → 공용 설치 패널이 Premotion 을 자동으로 설치한다
+    if (!wasReady) {
+      void checkReadiness().catch(() => {});
+      void openLastProject();
+    }
+  }
+  clearTimeout(st.aiTimer);
+  if (data?.refreshing || !aiReady()) st.aiTimer = setTimeout(() => void loadAiClients(), data?.refreshing ? 2000 : 10000);
+}
+
+/* AI 를 고르면 그 AI 의 모델 목록을 받아 드롭다운에 채운다. 고른 모델은 AI 별로 기억. */
+async function loadAiModels() {
+  const client = st.aiClient;
+  const sel = els.aiModel;
+  const fill = (rows) => {
+    sel.replaceChildren(new Option(t("aiModelDefault", "기본 모델"), ""));
+    rows.forEach((m) => sel.append(new Option(m.name || m.id, m.id)));
+    const saved = lsGet(`${LS.model}:${client}`) || "";
+    st.aiModel = rows.some((m) => m.id === saved) ? saved : "";
+    sel.value = st.aiModel;
+  };
+  fill([]);
+  sel.disabled = !client;
+  if (!client) return;
+  try {
+    const res = await requestAgent({ method: "GET", path: `${API}/ai/models?client=${encodeURIComponent(client)}` });
+    if (client === st.aiClient) fill(res.models || []);
+  } catch {
+    /* 목록을 못 받아도 기본 모델로 진행 */
+  }
 }
 
 function renderAiClients() {
@@ -284,16 +573,20 @@ function renderAiClients() {
     ...list.map((c) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = c.id === st.aiClient ? "is-on" : "";
+      const state = aiState(c);
+      b.className = `${c.id === st.aiClient ? "is-on" : ""}${state === "ready" ? "" : " is-blocked"}`;
       b.disabled = !c.installed;
+      b.title = c.message || "";
       b.innerHTML = "<span></span><small></small>";
       b.querySelector("span").textContent = AI_LABEL[c.id] || c.id;
-      b.querySelector("small").textContent = c.installed ? (c.logged_in === false ? t("aiLogin", "로그인 필요") : t("aiOk", "사용 가능")) : t("aiNo", "설치 안 됨");
+      b.querySelector("small").textContent = aiStateText(state);
       b.addEventListener("click", () => {
         st.aiClient = c.id;
         lsSet(LS.ai, c.id);
         renderAiClients();
+        void loadAiModels();
         updateSteps();
+        if (["unverified", "quota", "error"].includes(aiState(c))) void probeAi(c.id);
       });
       return b;
     }),
@@ -303,17 +596,11 @@ function renderAiClients() {
     : t("aiNone", "설치된 AI CLI 가 없습니다. 트레이 → AI MCP 설정에서 설치·로그인하세요.");
 }
 
-function instructionText() {
-  const parts = [`OVERLAY 효과·FULL 비트 사이 간격은 최소 ${els.gap.value}초`];
-  if (!els.optStill.checked) parts.push("정지 화면이라도 지시가 없으면 FULL 로 자동 전환하지 말 것");
-  return parts.join(". ");
-}
-
 /* ── 프로젝트 ─────────────────────────────────────────────────────── */
 
 async function pickVideo() {
   if (!st.agentOk) return showInstallAgentDialog(agentInstallDialogOptions());
-  const data = await requestAgent({ method: "POST", path: AGENT_PICK_VIDEO });
+  const data = await requestAgent({ method: "POST", path: AGENT_PICK_SUBTITLE_MEDIA }); // 영상과 음원을 함께 고르는 창
   const path = data?.video_path || data?.path || "";
   if (path) els.videoPath.value = path;
 }
@@ -368,17 +655,21 @@ async function openProject(pid) {
   st.subs = Object.entries(data.subs || {}).map(([n, s]) => ({ n: Number(n), ...s })).sort((a, b) => a.n - b.n);
   st.waveform = data.waveform?.levels || [];
   st.design = data.design || null;
+  st.resume = data.resume || null;
+  st.credits = data.credits || {};
   st.sel = null;
-  if (st.design?.directives && !els.directives.value) els.directives.value = st.design.directives;
-  void loadStyles();
+  const said = st.resume?.directives || st.design?.directives;
+  if (said && !els.directives.value) els.directives.value = said;
+  void loadReferences();
   void loadUserImages();
   els.recent.value = pid;
-  els.videoPath.value = st.project.video_path || "";
+  els.videoPath.value = st.project.source_path || st.project.video_path || "";
   els.srtName.value = st.project.srt_name || "";
   els.drop.hidden = true;
   els.video.src = `${getAgentOrigin()}${API}/media/${encodeURIComponent(pid)}`;
   els.video.load();
   els.stage.style.aspectRatio = `${st.project.w} / ${st.project.h}`;
+  els.stage.style.setProperty("--ar", String(st.project.w / st.project.h));
   for (const layer of [els.fxRoot, els.fullRoot]) {
     layer.style.width = `${st.project.w}px`;
     layer.style.height = `${st.project.h}px`;
@@ -390,6 +681,7 @@ async function openProject(pid) {
     applyJob(data.job);
     void pollJob(data.job.job_id);
   }
+  if (data.render_job) void runRender(data.render_job).catch(showError); // 내보내는 중에 창을 닫았다 열었다
   startPolling();
 }
 
@@ -431,13 +723,15 @@ function stopPolling() {
 async function reloadDesign() {
   const data = await requestAgent({ method: "GET", path: `${API}/project/${st.pid}` });
   st.design = data.design || null;
+  st.resume = data.resume || null;
+  st.credits = data.credits || {};
   renderer.invalidate();
   refreshAll();
 }
 
 /* ── AI 작업 (설계 · 수정) ─────────────────────────────────────────── */
 
-const STEP_LABEL = { analyze: "화면 분석", design: "AI 설계 (구간 · 장면)", assets: "웹 자료 받기", locate: "하이라이트 위치 측정", edit: "구간 재설계" };
+const stepLabel = (key) => ({ style: t("jobStyle", "참고 영상 분석"), judge: t("jobJudge", "소스 판단"), assets: t("jobAssets", "자료 찾기"), scenes: t("jobScenes", "장면 설계"), review: t("jobReview", "화면 점검") }[key] || key);
 
 function applyJob(job) {
   st.job = job;
@@ -447,8 +741,8 @@ function applyJob(job) {
     const now = Date.now() / 1000;
     const stepTxt = (job.steps || [])
       .map((s) => {
-        const mark = s.state === "done" ? "✓" : s.state === "running" ? `… ${Math.round(now - (s.started || now))}초` : s.state === "failed" ? "✗" : "";
-        return `${STEP_LABEL[s.key] || s.key}${mark ? ` ${mark}` : ""}`;
+        const mark = s.state === "done" ? "✓" : s.state === "running" ? `… ${s.message && s.key !== "style" ? `${s.message} · ` : ""}${Math.round(now - (s.started || now))}초` : s.state === "failed" ? "✗" : "";
+        return `${stepLabel(s.key)}${mark ? ` ${mark}` : ""}`;
       })
       .join(" → ");
     els.jobMsg.textContent = running ? `${job.client_name} · ${stepTxt}` : `${job.client_name} · ${job.message || ""}`;
@@ -461,39 +755,41 @@ function applyJob(job) {
 /* 설계·수정이 도는 동안 작업 영역 가운데에 크게 보여 준다 (상태 바 한 줄로는 안 보인다) */
 function renderJobPanel(job) {
   const running = job?.state === "running";
-  els.jobPanel.hidden = !running || (job.kind === "edit" && job.preview_ready);
-  if (!running || (job.kind === "edit" && job.preview_ready)) return;
+  els.jobPanel.hidden = !running || Boolean(job.preview_ready); // 첫 장면들이 나오면 설계서를 보여 준다
+  if (els.jobPanel.hidden) return;
   const now = Date.now() / 1000;
   const total = Math.max(0, Math.round(now - (job.created || now)));
-  els.jobTitle.textContent = job.kind === "edit" ? t("jobEdit", "AI 가 구간을 고치는 중입니다") : t("jobDesign", "AI 가 설계서를 쓰는 중입니다");
+  els.jobTitle.textContent = job.kind === "edit" ? t("jobEdit", "AI 가 장면을 고치는 중입니다") : t("jobDesign", "AI 가 설계하는 중입니다");
   const dur = st.project?.duration_sec ? fmtSec(st.project.duration_sec).replace(/\.\d+$/, "") : "";
   els.jobSub.textContent = `${job.client_name} · ${dur ? `영상 ${dur} · ` : ""}${st.subs.length ? `자막 ${st.subs.length}줄 · ` : ""}${total}초 경과`;
   els.jobSteps.replaceChildren(
     ...(job.steps || []).map((s) => {
       const li = document.createElement("li");
       li.className = `is-${s.state}`;
-      const sec = s.state === "running" ? `${Math.round(now - (s.started || now))}초` : s.state === "done" ? `✓ ${s.elapsed ?? ""}초 ${s.message || ""}` : s.state === "failed" ? "✗" : "대기";
+      const sec = s.state === "running" ? `${s.message ? `${s.message} · ` : ""}${Math.round(now - (s.started || now))}초` : s.state === "done" ? `✓ ${s.elapsed ?? ""}초 ${s.message || ""}` : s.state === "failed" ? `✗ ${s.message || ""}` : "대기";
       li.innerHTML = "<span></span><span></span>";
-      li.firstChild.textContent = STEP_LABEL[s.key] || s.key;
+      li.firstChild.textContent = stepLabel(s.key);
       li.lastChild.textContent = sec;
       return li;
     }),
   );
   els.jobHint.textContent =
     job.kind === "edit"
-      ? t("jobHintEdit", "보통 20~60초 걸립니다.")
-      : t("jobHint", "AI 설계는 30초 영상 약 30초, 10분 영상 2~5분 걸립니다(AI 마다 다름). 이 창을 닫아도 작업은 계속되고, 다시 열면 이어서 보입니다.");
+      ? t("jobHintEdit", "장면 하나에 보통 30초~1분 걸립니다.")
+      : t("jobHint", "참고 영상은 처음 한 번만 전체를 분석하고 다음부터는 저장된 결과를 씁니다. 이 창을 닫아도 작업은 계속되고, 다시 열면 이어서 보입니다.");
 }
 
 async function pollJob(jobId) {
   clearTimeout(st.jobTimer);
   try {
     const job = await requestAgent({ method: "GET", path: `${API}/design/${jobId}` });
-    const previewJustReady = job.kind === "edit" && job.preview_ready && !st.job?.preview_ready;
+    const said = (j) => (j?.steps || []).map((s) => `${s.state}${s.key === "scenes" ? s.message || "" : ""}`).join("|");
+    const moved = said(job) !== said(st.job);
     applyJob(job);
-    if (previewJustReady) {
+    if (moved && job.steps?.[0]?.key === "style" && job.steps[0].state === "done") void loadReferences();
+    if (moved && job.preview_ready && job.state === "running") {
       await reloadDesign();
-      setView("design");
+      setView(st.view);
     }
     if (job.state === "running") {
       st.jobTimer = setTimeout(() => void pollJob(jobId), 1000);
@@ -501,22 +797,14 @@ async function pollJob(jobId) {
     }
     setAgentLongOperationActive(false);
     await reloadDesign();
-    if (job.state === "done") {
-      // 품질 검사를 통과해 자동 적용된 설계는 바로 미리보기로 연다.
-      setView(st.design?.applied ? "preview" : "design");
-      const edited = job.kind === "edit" ? job.steps?.[0]?.segments?.[0] : null;
-      if (edited) {
-        st.sel = edited;
-        renderDoc();
-        if (st.design?.applied) {
-          const seg = st.design.segments.find((s) => s.id === edited);
-          if (seg) seekFrame(seg.from);
-        } else {
-          $(`seg-${edited}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      } else {
-        els.doc.scrollTop = 0;
-      }
+    renderReferences();
+    if (job.state === "done" && job.kind === "edit") {
+      const seg = st.design?.segments.find((x) => x.id === st.sel);
+      if (seg) seekFrame(seg.from);
+      setView(st.view);
+    } else if (job.state === "done") {
+      setView("design");
+      els.doc.scrollTop = 0;
     }
     if (job.state === "failed") showError(job.message);
   } catch {
@@ -524,19 +812,22 @@ async function pollJob(jobId) {
   }
 }
 
-async function runDesign() {
+/** 멈춘 설계를 이어 갈 수 있는가. 지시를 고쳤으면 처음부터 해야 한다. */
+const canResume = () => Boolean(st.resume) && els.directives.value.trim() === (st.resume.directives || "");
+
+async function runDesign(fresh = false) {
   if (!st.pid || st.job?.state === "running") return;
-  if (st.design && !confirm(t("redoConfirm", "지금 설계서를 버리고 새로 만듭니다. 계속할까요?"))) return;
+  if ((fresh || !canResume()) && (st.design || st.resume) && !confirm(t("redoConfirm", "지금 설계서를 버리고 새로 만듭니다. 계속할까요?"))) return;
   // 서버 응답 전에도 바로 「설계서 작성 중」을 띄운다
   setView("design");
   renderJobPanel({ state: "running", kind: "design", client_name: AI_LABEL[st.aiClient] || "", created: Date.now() / 1000, steps: [
-    { key: "analyze", state: "running", started: Date.now() / 1000 }, { key: "design", state: "queued" }, { key: "locate", state: "queued" }] });
+    { key: "style", state: "running", started: Date.now() / 1000 }, ...["judge", "assets", "scenes", "review"].map((key) => ({ key, state: "queued" }))] });
   let job;
   try {
     job = await requestAgent({
       method: "POST",
       path: `${API}/project/${st.pid}/design`,
-      json: { client: st.aiClient, style: st.styleRef, media: st.media, directives: els.directives.value, instruction: instructionText() },
+      json: { client: st.aiClient, model: st.aiModel, effort: st.aiEffort, directives: els.directives.value, fresh },
     });
   } catch (err) {
     renderJobPanel(null);
@@ -547,51 +838,31 @@ async function runDesign() {
   void pollJob(job.job_id);
 }
 
+/** 고른 장면만 다시 만든다. over: {sid, request, source, search} */
 async function runEdit(over = {}) {
   const request = String(over.request ?? els.editInput.value).trim();
-  if (!request || !st.pid) return;
-  const atFrame = st.view === "preview" ? currentFrame() : null;
-  const range = over.range ?? st.range;
+  if (!st.pid || !(request || over.source || over.search)) return;
+  const range = over.sid ? null : st.range;
   const rng = range ? { start_frame: range.a, end_frame: range.b } : {};
-  const fetchMore = over.fetch_more ?? els.editFetch.checked;
-  renderJobPanel({ state: "running", kind: "edit", client_name: AI_LABEL[st.aiClient] || "", created: Date.now() / 1000,
-    steps: [{ key: "edit", state: "running", started: Date.now() / 1000 }] });
   const job = await requestAgent({
     method: "POST",
     path: `${API}/project/${st.pid}/design/edit`,
-    json: { client: st.aiClient, request, segment_id: range ? null : st.sel, frame: atFrame, fetch_more: fetchMore, detail: Boolean(over.detail), ...rng },
+    json: { client: st.aiClient, model: st.aiModel, effort: st.aiEffort, request, segment_id: over.sid || (range ? null : st.sel), frame: currentFrame(), source: over.source || null, search: Boolean(over.search), ...rng },
   });
   els.editInput.value = "";
+  if (over.sid) st.sel = over.sid;
+  followJob(job);
+}
+
+function followJob(job) {
+  if (!job.job_id) { // AI 없이 바로 끝난 수정
+    st.design = job.design;
+    renderer.invalidate();
+    refreshAll();
+    return;
+  }
   applyJob(job);
   void pollJob(job.job_id);
-}
-
-/** 구간 다시 설계: 그 구간만 더 촘촘하게 (장면·키워드·효과). 수정 입력칸에 글이 있으면 추가 요청으로 함께 보낸다. */
-function redesignSeg(seg) {
-  const extra = els.editInput.value.trim();
-  const base = t("redesignRequest", "이 구간을 처음 설계보다 더 디테일하게 다시 설계해 주세요.");
-  void runEdit({ request: extra ? `${base} ${extra}` : base, range: { a: seg.from, b: seg.from + seg.durationInFrames }, detail: true, fetch_more: els.editFetch.checked })
-    .catch(showError);
-}
-
-/** 웹 이미지 없이 영상 캡처·글자로만 채워진 이미지형 장면 수 (자료 부족 표시용) */
-const IMG_TPL = new Set(["PHOTO_POINTS", "IMAGE_CARDS", "SHOWCASE", "LOGO_SLAM"]);
-function materialGap(seg) {
-  if (seg.type !== "FULL") return 0;
-  let gap = 0;
-  for (const sc of seg.scenes || []) {
-    if (!IMG_TPL.has(sc.template)) continue;
-    if (!Object.values(sc.vars || {}).some((v) => /^(web|user)\//.test(String(v)))) gap += 1;
-  }
-  return gap;
-}
-
-function fetchMoreFor(seg) {
-  void runEdit({
-    request: t("fetchRequest", "이 구간 장면에 맞는 로고·사진을 웹에서 더 찾아 받아 넣어 주세요."),
-    range: { a: seg.from, b: seg.from + seg.durationInFrames },
-    fetch_more: true,
-  }).catch(showError);
 }
 
 async function applyDesign() {
@@ -605,43 +876,67 @@ async function applyDesign() {
   refreshAll();
 }
 
-async function setSegType(sid, type) {
-  try {
-    const res = await requestAgent({ method: "POST", path: `${API}/project/${st.pid}/design/segment/${encodeURIComponent(sid)}/type`, json: { type } });
-    st.design = res.design;
-    refreshAll();
-  } catch (err) {
-    showError(err);
+/* ── 단계 버튼 · 상태 ─────────────────────────────────────────────── */
+
+/** 설계 버튼 아래 한 줄: 멈춘 곳, 또는 긴 영상을 시작하기 전에 얼마나 걸릴지. */
+function renderLongHint(resume, before) {
+  const sec = st.project?.duration_sec || 0;
+  let text = "";
+  if (resume) {
+    const { stage, done, total } = st.resume;
+    text = `${t("resumeAt", "멈춘 곳")}: ${stepLabel(stage)}${total && stage !== "assets" ? ` ${done}/${total}` : ""}`;
+  } else if (before && sec >= LONG_SEC) {
+    text = t("longHint", "{len} 영상은 장면이 {scenes}개쯤 나오고 {time} 걸립니다. AI 사용량도 많아 도중에 사용 한도에 걸릴 수 있습니다. 멈춰도 끝난 부분은 저장되고 「이어서 설계」로 이어집니다.")
+      .replace("{len}", fmtSec(sec).replace(/\.\d+$/, "")).replace("{scenes}", String(Math.round(sec / SCENE_SEC / 10) * 10)).replace("{time}", aboutTime(sec * WORK_RATE));
   }
+  els.longHint.hidden = !text;
+  els.longHint.textContent = text;
 }
 
-/* ── 단계 버튼 · 상태 ─────────────────────────────────────────────── */
+function aboutTime(sec) {
+  const half = Math.max(1, Math.round(sec / 1800)); // 30분 단위
+  if (half < 2) return t("aboutHalf", "30분쯤");
+  return t("aboutHours", "{n}시간쯤").replace("{n}", String(half / 2));
+}
 
 function updateSteps() {
   const running = st.job?.state === "running";
   const hasProject = Boolean(st.project && st.project.phase === "ready");
   const hasDesign = Boolean(st.design?.segments?.length);
   const applied = Boolean(st.design?.applied);
-  els.btnDesign.disabled = !hasProject || !st.aiClient || running;
-  els.btnDesign.querySelector("span").textContent = st.aiClient
-    ? `${AI_LABEL[st.aiClient]}로 설계서 생성`
-    : t("stepDesign", "AI 모션 설계서 생성");
-  els.btnApply.disabled = !hasDesign || running; // 설계서가 없으면 적용 불가
-  els.btnRender.disabled = !applied || running || !st.agentOk; // 적용 전에는 렌더 불가
+  const locked = !canAddFiles();
+  for (const el of [els.videoPath, els.pickVideo, els.srtFile, els.load, els.recent, els.drop]) el.disabled = locked;
+  els.videoPath.closest(".mg-paths").classList.toggle("is-locked", locked);
+  const hasRefs = st.refs.length > 0;
+  els.btnDesign.disabled = !hasProject || !hasRefs || !pickedAiReady() || !st.ready || running;
+  const resume = !running && canResume();
+  els.btnDesign.querySelector("span").textContent = resume ? t("stepResume", "이어서 설계") : hasDesign ? t("stepRedesign", "처음부터 다시 설계") : t("stepDesign", "설계");
+  els.btnFresh.hidden = !resume;
+  els.btnFresh.disabled = els.btnDesign.disabled;
+  renderLongHint(resume, hasProject && !running && !hasDesign);
+  els.btnRef.disabled = !st.pid || !st.agentOk || running || st.refs.length >= st.refMax;
+  els.btnRef.classList.toggle("mg-btn--primary", hasProject && !hasRefs);
+  els.btnApply.hidden = !hasDesign || applied; // 새 설계는 저절로 적용된다. 적용 전에 멈춘 이전 방식 설계서만 해당
+  els.btnApply.disabled = running;
+  els.btnRender.disabled = !applied || running || !st.agentOk || !st.ready;
   els.btnUimg.disabled = !st.pid || !st.agentOk;
   els.btnOpenDir.disabled = !st.pid || !st.agentOk; // 프로젝트가 열려 있으면 언제든 폴더를 열 수 있다
-  els.btnDesign.classList.toggle("is-next", hasProject && !hasDesign);
+  els.btnDesign.classList.toggle("is-next", hasProject && hasRefs && (!hasDesign || resume));
   els.btnApply.classList.toggle("is-next", hasDesign && !applied);
-  els.btnRender.classList.toggle("is-next", applied);
-  els.btnDesign.classList.toggle("is-done", hasDesign);
-  els.btnApply.classList.toggle("is-done", applied);
-  const canEdit = hasDesign && !running && Boolean(st.aiClient);
-  els.editInput.disabled = !canEdit;
-  els.editBtn.disabled = !canEdit || !(st.sel || st.view === "preview");
-  let msg = t("msg1", "1단계: 영상(MP4)과 자막(SRT)을 불러오세요.");
-  if (hasProject && !hasDesign) msg = t("msg2", "2단계: 스타일 프리셋과 AI 를 고르고 「① AI 모션 설계서 생성」을 누르세요.");
-  else if (hasDesign && !applied) msg = t("msg3", "3단계: 설계서를 확인하고, 고칠 구간은 아래에 요청하세요. 마음에 들면 「② 설계대로 적용」.");
-  else if (applied) msg = t("msg4", "4단계: 미리보기에서 확인하고 고칠 시점에서 요청하세요. 끝나면 「③ MP4 영상 내보내기」.");
+  els.btnRender.classList.toggle("is-next", applied && !resume);
+  els.btnDesign.classList.toggle("is-done", hasDesign && !resume);
+  els.editInput.disabled = !canEdit();
+  updateStepsEditOnly();
+  let msg = t("msg1", "3단계: 영상(MP4)과 자막(SRT)을 불러오세요.");
+  if (st.agentOld) msg = t("oldTitle", "에이전트를 업데이트해 주세요");
+  else if (st.agentOk && st.aiLoaded && !aiReady() && !hasProject) msg = t("msgAi", "1단계: 설계에 쓸 AI를 연결해 주세요.");
+  else if (st.agentOk && aiReady() && !st.ready && !hasProject) msg = st.installFailed ? t("msgInstallFail", "2단계: 설치하지 못했습니다. 오른쪽 아래에서 이유를 보고 다시 시도해 주세요.") : t("msgInstall", "2단계: 필요한 프로그램을 설치하고 있습니다.");
+  if (running) msg = t("msgRun", "AI 가 작업하고 있습니다.");
+  else if (resume) msg = t("msgResume", "설계가 중간에 멈춰 있습니다. 「이어서 설계」를 누르면 끝난 부분은 건너뛰고 계속합니다.");
+  else if (hasProject && !hasDesign && !hasRefs) msg = t("msgRef", "4단계: 스타일을 따라 할 참고 영상을 추가해 주세요.");
+  else if (hasProject && !hasDesign) msg = t("msg2", "5단계: 「설계」를 누르세요. 참고 영상을 분석하고 장면을 만듭니다.");
+  else if (hasDesign && !isV3()) msg = t("msgOld", "이전 방식 설계서입니다. 보기와 내보내기만 됩니다. 고치려면 참고 영상을 넣고 새로 설계하세요.");
+  else if (hasDesign) msg = t("msg4", "7단계: 미리보기에서 확인하고, 고칠 장면은 아래에 요청하세요. 끝나면 「MP4 내보내기」.");
   els.stepMsg.textContent = msg;
 }
 
@@ -649,13 +944,13 @@ function refreshAll() {
   const p = st.project;
   const d = st.design;
   els.stDuration.textContent = p?.duration_sec ? fmtSec(p.duration_sec).replace(/\.\d+$/, "") : "-";
-  els.stSubs.textContent = st.subs.length ? `${st.subs.length}줄` : "-";
-  els.stSegs.textContent = d ? `${d.segments.length}개` : "0개";
+  els.stSubs.textContent = st.subs.length ? st.subs.length + t("linesN", "줄") : "-";
+  els.stSegs.textContent = (d ? d.segments.length : 0) + t("scenesN", "개");
   els.stRes.textContent = p?.w ? `${p.w}×${p.h} · ${(p.fps?.value || 30).toFixed(2)}` : "-";
   const running = st.job?.state === "running";
-  els.stDesign.textContent = running ? "작성 중" : d ? "완료" : "대기";
+  els.stDesign.textContent = running ? t("stWorking", "작성 중") : d ? t("stDone", "완료") : t("stIdle", "대기");
   els.stDesign.className = running ? "is-run" : d ? "is-ok" : "";
-  els.stApply.textContent = d?.applied ? "적용됨" : "미적용";
+  els.stApply.textContent = d?.applied ? t("stOn", "적용됨") : t("stOff", "미적용");
   els.stApply.className = d?.applied ? "is-ok" : "";
   renderDoc();
   drawTimeline();
@@ -672,6 +967,7 @@ function setView(view) {
   els.doc.hidden = !has || view !== "design";
   els.preview.hidden = !has || view !== "preview";
   if (view !== "preview") els.video.pause();
+  else renderer.invalidate();
   requestAnimationFrame(() => {
     fitLayers();
     drawTimeline();
@@ -682,187 +978,180 @@ function setView(view) {
 
 /* ── 설계서 화면 ─────────────────────────────────────────────────── */
 
-function segMotion(s) {
-  const m = st.analysis?.motion || [];
-  const sf = st.analysis?.sample_fps || 2;
-  const vals = m.slice(Math.floor((s.from / fps()) * sf), Math.ceil(((s.from + s.durationInFrames) / fps()) * sf));
-  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+const secondsOf = (list) => fmtSec(list.reduce((a, s) => a + s.durationInFrames, 0) / fps()).replace(/\.\d+$/, "");
+const segColor = (s) => (s.source ? SOURCES[s.source] : { FULL: SOURCES.GRAPHIC, OVERLAY: SOURCES.SOURCE }[s.type] || SOURCES.NONE);
+
+/* 설계서의 작은 그림: 그 장면의 실제 모습을 미리보기와 같은 코드로 그린다. 화면에 들어올 때 한 번만. */
+const thumbWatch = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    thumbWatch.unobserve(e.target);
+    const seg = st.design?.segments.find((s) => s.id === e.target.dataset.sid);
+    if (seg) drawThumb(e.target, seg);
+  }
+}, { rootMargin: "300px" });
+
+function drawThumb(box, seg) {
+  const d = st.design;
+  if (seg.type !== "FULL" || d.version !== 3) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = `${getAgentOrigin()}${API}/project/${encodeURIComponent(st.pid)}/design/thumb/${encodeURIComponent(seg.id)}?r=${d.revision}`;
+    img.onerror = () => img.remove();
+    box.querySelector(".mg-zoom").prepend(img);
+  }
+  if (d.version !== 3 || seg.type === "NONE") return;
+  const [fxRoot, fullRoot] = box.querySelectorAll(".mg-layer");
+  for (const layer of [fxRoot, fullRoot]) layer.style.cssText = `width:${d.width}px;height:${d.height}px;transform:scale(${box.clientWidth / d.width});overflow:hidden`;
+  new DesignRenderer({ zoomBox: box.querySelector(".mg-zoom"), fxRoot, fullRoot }).render(d, seg.from + Math.floor(seg.durationInFrames * 0.6));
+}
+
+function textEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
 }
 
 function renderDoc() {
   const d = st.design;
+  els.docSummary.hidden = !d;
   if (!d) {
-    els.docStats.replaceChildren();
-    els.docBar.replaceChildren();
     const empty = document.createElement("li");
-    empty.className = "mg-scene";
-    empty.style.cursor = "default";
-    empty.textContent = st.job?.state === "running" ? t("docWorking", "AI 가 설계서를 쓰는 중입니다…") : t("docEmpty", "아직 설계서가 없습니다. 왼쪽에서 스타일 프리셋과 AI 를 고르고 「① AI 모션 설계서 생성」을 누르세요.");
+    empty.className = "mg-scene is-empty";
+    empty.textContent = st.job?.state === "running" ? t("docWorking", "AI 가 설계서를 쓰는 중입니다…")
+      : st.refs.length ? t("docEmpty", "아직 설계서가 없습니다. 왼쪽 아래 「설계」를 누르세요.")
+      : t("docEmptyRef", "왼쪽 「② 참고 영상」에 스타일을 따라 할 영상 파일을 추가해 주세요.");
     els.docList.replaceChildren(empty);
     return;
   }
-  const F = fps();
   const segs = d.segments;
-  const sum = (type) => segs.filter((s) => s.type === type);
-  const secs = (list) => fmtSec(list.reduce((a, s) => a + s.durationInFrames, 0) / F).replace(/\.\d+$/, "");
-  const style = resolveStyle(d.style);
-  els.docStats.innerHTML = "";
-  for (const [cls, label, v, sub] of [
-    ["is-style", t("style", "스타일"), "", ""],
-    ["is-all", t("segs", "구간"), segs.length, `${t("beats", "비트")} ${segs.reduce((a, s) => a + s.beats.length, 0)}`],
-    ["is-FULL", "FULL", sum("FULL").length, secs(sum("FULL"))],
-    ["is-OVERLAY", "OVERLAY", sum("OVERLAY").length, secs(sum("OVERLAY"))],
-    ["is-NONE", "NONE", sum("NONE").length, secs(sum("NONE"))],
-  ]) {
+  const kinds = Object.keys(SOURCES).map((k) => [k, segs.filter((s) => (s.source || (s.type === "FULL" ? "GRAPHIC" : s.type === "OVERLAY" ? "SOURCE" : "NONE")) === k)]).filter(([, list]) => list.length);
+  els.docStats.replaceChildren(...kinds.map(([k, list]) => {
     const div = document.createElement("div");
-    div.className = `mg-doc__stat ${cls}`;
-    div.innerHTML = "<small></small><b></b><span></span>";
-    div.querySelector("small").textContent = label;
-    if (cls === "is-style") div.querySelector("b").innerHTML = `${["primary", "sky", "accent"].map((k) => `<i style="background:${style.C[k]}"></i>`).join("")} ${style.name}`;
-    else div.querySelector("b").textContent = String(v);
-    div.querySelector("span").textContent = sub;
-    els.docStats.appendChild(div);
+    div.className = "mg-doc__stat";
+    div.style.borderTopColor = SOURCES[k];
+    div.append(textEl("small", "", sourceName(k)), textEl("b", "", String(list.length)), textEl("span", "", secondsOf(list)));
+    return div;
+  }));
+  els.docBar.replaceChildren(...segs.map((s) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `mg-doc__seg${s.id === st.sel ? " is-sel" : ""}`;
+    b.style.cssText = `flex-grow:${s.durationInFrames};background:${segColor(s)}`;
+    b.title = `${s.id} · ${fmtSec(s.from / fps())} · ${s.idea || s.title || ""}`;
+    b.setAttribute("aria-label", b.title);
+    b.addEventListener("click", () => selectSeg(s.id, true));
+    return b;
+  }));
+  thumbWatch.disconnect();
+  els.docList.replaceChildren(...segs.map((s) => sceneCard(s)));
+}
+
+/** 장면 하나: 실제 모습 · 대사 · 화면 아이디어 · 소스와 그 까닭 · 쓴 자료 · 확인할 점 */
+function sceneCard(s) {
+  const F = fps();
+  const li = document.createElement("li");
+  li.className = `mg-scene${s.id === st.sel ? " is-sel" : ""}`;
+  li.id = `seg-${s.id}`;
+  li.style.borderLeftColor = segColor(s);
+  li.innerHTML = '<div><div class="mg-scene__thumb"><div class="mg-zoom"><div class="mg-layer"></div></div><div class="mg-layer"></div></div><div class="mg-scene__time"></div></div><div class="mg-scene__body"><div class="mg-scene__head"></div></div>';
+  const box = li.querySelector(".mg-scene__thumb");
+  box.dataset.sid = s.id;
+  thumbWatch.observe(box);
+  li.querySelector(".mg-scene__time").textContent = `${fmtSec(s.from / F)} – ${fmtSec((s.from + s.durationInFrames) / F)} · ${(s.durationInFrames / F).toFixed(1)}${t("sec", "초")}`;
+  const head = li.querySelector(".mg-scene__head");
+  const body = li.querySelector(".mg-scene__body");
+  head.append(textEl("span", "mg-scene__id", s.id));
+  if (isV3() && !["head", "tail"].includes(s.id)) {
+    const sel = document.createElement("select");
+    sel.className = "mg-scene__type";
+    sel.title = t("sourceTip", "소스를 바꾸면 이 장면만 다시 설계합니다");
+    sel.setAttribute("aria-label", t("sourceLabel", "장면 소스"));
+    // 음원만 있는 작업에는 보여 줄 원본 화면이 없다
+    sel.append(...Object.keys(SOURCES).filter((k) => !st.project?.blank || (k !== "SOURCE" && k !== "NONE")).map((k) => new Option(sourceName(k), k)));
+    sel.value = s.source;
+    sel.disabled = !canEdit();
+    sel.addEventListener("click", (ev) => ev.stopPropagation());
+    sel.addEventListener("change", () => void runEdit({ sid: s.id, source: sel.value, request: "" }).catch((err) => {
+      sel.value = s.source;
+      showError(err);
+    }));
+    const redo = smallButton(t("redesignSeg", "이 장면 다시 설계"), t("redesignTip", "아래 입력칸에 적은 요청이 있으면 함께 반영합니다"), (ev) => {
+      ev.stopPropagation();
+      void runEdit({ sid: s.id, request: els.editInput.value.trim() || t("redesignRequest", "같은 내용을 더 이해하기 쉽고 볼거리가 있는 화면으로 다시 만들어 주세요.") }).catch(showError);
+    }, !canEdit());
+    const find = smallButton(t("findAsset", "자료 찾기"), t("findAssetTip", "이 장면에 쓸 사진·영상을 웹에서 새로 찾아 다시 만듭니다. 아래 입력칸에 찾을 것을 적으면 그것을 찾습니다."), (ev) => {
+      ev.stopPropagation();
+      void runEdit({ sid: s.id, request: els.editInput.value.trim(), search: true }).catch(showError);
+    }, !canEdit());
+    find.classList.add("mg-scene__redo");
+    head.append(sel, find, redo);
+  } else {
+    head.append(textEl("span", "mg-scene__chap", s.source ? sourceName(s.source) : s.type));
   }
-  els.docBar.replaceChildren(
-    ...segs.map((s) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = `mg-doc__seg is-${s.type}${s.id === st.sel ? " is-sel" : ""}`;
-      b.style.flexGrow = String(s.durationInFrames);
-      b.textContent = s.id;
-      b.title = `${s.id} · ${s.type} · ${fmtSec(s.from / F)} · ${s.title}`;
-      b.addEventListener("click", () => selectSeg(s.id, true));
-      return b;
-    }),
-  );
-  els.docList.replaceChildren(
-    ...segs.map((s) => {
-      const li = document.createElement("li");
-      li.className = `mg-scene is-${s.type}${s.id === st.sel ? " is-sel" : ""}`;
-      li.id = `seg-${s.id}`;
-      li.innerHTML = `
-        <div><div class="mg-scene__thumb"><img alt="" loading="lazy"><span></span></div><div class="mg-scene__time"></div></div>
-        <div>
-          <div class="mg-scene__head"><span class="mg-scene__id"></span>
-            <select class="mg-scene__type"><option>FULL</option><option>OVERLAY</option><option>NONE</option></select>
-            <span class="mg-scene__tpl"></span><span class="mg-scene__chap"></span>
-            <button type="button" class="mg-btn mg-btn--ghost mg-btn--sm mg-scene__redo"></button></div>
-          <h3 class="mg-scene__title"></h3>
-          <p class="mg-scene__reason"></p>
-          <div class="mg-scene__vars"></div>
-          <ol class="mg-beats"></ol>
-          <p class="mg-scene__edits"></p>
-        </div>`;
-      const img = li.querySelector("img");
-      img.src = `${getAgentOrigin()}${API}/project/${encodeURIComponent(st.pid)}/design/thumb/${encodeURIComponent(s.id)}?r=${d.revision}`;
-      img.onerror = () => img.remove();
-      li.querySelector(".mg-scene__thumb span").textContent = s.type === "FULL" ? "원본 배경 제거 → MG 교체" : s.type === "OVERLAY" ? "원본 유지 + 확대·하이라이트" : "원본 유지 · MG 없음";
-      li.querySelector(".mg-scene__time").textContent = `${fmtSec(s.from / F)} – ${fmtSec((s.from + s.durationInFrames) / F)} · 움직임 ${segMotion(s).toFixed(2)}`;
-      li.querySelector(".mg-scene__id").textContent = s.id;
-      const sel = li.querySelector(".mg-scene__type");
-      sel.value = s.type;
-      sel.disabled = st.job?.state === "running";
-      sel.addEventListener("click", (ev) => ev.stopPropagation());
-      sel.addEventListener("change", () => void setSegType(s.id, sel.value));
-      const tpl = li.querySelector(".mg-scene__tpl");
-      if (s.type !== "FULL") tpl.remove();
-      li.querySelector(".mg-scene__chap").textContent = s.chapter || "";
-      const redo = li.querySelector(".mg-scene__redo");
-      if (s.type === "NONE") {
-        redo.remove();
+  body.append(textEl("h3", "mg-scene__title", s.idea || s.title || t("untouched", "원본을 그대로 둡니다")));
+  if (s.reason) body.append(textEl("p", "mg-scene__reason", s.reason));
+  if (s.wanted?.what) body.append(textEl("p", "mg-scene__warn", `${t("wanted", "있으면 더 좋은 자료")}: ${s.wanted.what}${s.wanted.why ? ` — ${s.wanted.why}` : ""}`));
+  for (const issue of s.issues || []) body.append(textEl("p", "mg-scene__warn", `${t("check", "확인 필요")}: ${issue}`));
+  const files = [...new Set((s.elements || []).map((e) => e.asset).filter(Boolean))];
+  if (files.length) {
+    const row = document.createElement("div");
+    row.className = "mg-scene__files";
+    row.append(...files.map((f) => {
+      const video = /\.(mp4|webm|mov)$/i.test(f);
+      const el = document.createElement(video ? "video" : "img");
+      el.src = assetSrc(f) + (video ? "#t=0.5" : "");
+      el.title = f;
+      if (video) {
+        el.muted = true;
+        el.preload = "metadata";
       } else {
-        redo.textContent = t("redesignSeg", "구간 다시 설계");
-        redo.title = t("redesignTip", "이 구간만 더 디테일하게 다시 설계합니다 (장면·키워드·효과를 촘촘하게)");
-        redo.disabled = st.job?.state === "running" || !st.aiClient;
-        redo.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          redesignSeg(s);
-        });
+        el.alt = "";
+        el.loading = "lazy";
       }
-      li.querySelector(".mg-scene__title").textContent = s.title || "";
-      li.querySelector(".mg-scene__reason").textContent = s.reason || "";
-      const gap = materialGap(s);
-      if (gap > 0) {
-        const row = document.createElement("p");
-        row.className = "mg-scene__gap";
-        row.innerHTML = "<span></span><button type=\"button\" class=\"mg-btn mg-btn--ghost mg-btn--sm\"></button>";
-        row.querySelector("span").textContent = t("gapWarn", "⚠ 자료 부족: 웹 이미지 없이 {n}개 장면이 영상 캡처·글자로 채워졌습니다.").replace("{n}", String(gap));
-        const btn = row.querySelector("button");
-        btn.textContent = t("fetchMore", "자료 더 받기");
-        btn.disabled = st.job?.state === "running" || !st.aiClient;
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          fetchMoreFor(s);
-        });
-        li.querySelector(".mg-scene__reason").after(row);
-      }
-      const vars = li.querySelector(".mg-scene__vars");
-      const beatsEl = li.querySelector(".mg-beats");
-      const beatRow = (b, label, cls) => {
-        const bl = document.createElement("li");
-        bl.innerHTML = '<span class="at"></span>';
-        bl.querySelector(".at").textContent = fmtSec(b.frame / F);
-        if (label) {
-          const tag = document.createElement("span");
-          tag.className = cls;
-          tag.textContent = label;
-          bl.appendChild(tag);
-        }
-        const sub = st.subs.find((x) => x.n === b.sub);
-        const txt = document.createElement("span");
-        txt.textContent = sub ? `#${b.sub} ${sub.t}` : "";
-        bl.appendChild(txt);
-        return bl;
-      };
-      if (s.type === "FULL") {
-        // FULL = 장면 여러 개: 장면마다 템플릿 · 문구 · 받은 이미지 · 비트
-        vars.remove();
-        const scenes = s.scenes?.length ? s.scenes : [{ template: s.template, vars: s.vars || {}, beats: s.beats }];
-        beatsEl.replaceWith(...scenes.map((sc, k) => {
-          const box = document.createElement("div");
-          box.className = "mg-sc";
-          box.innerHTML = '<div class="mg-sc__head"><b></b><span class="mg-scene__tpl"></span></div><div class="mg-sc__imgs"></div><div class="mg-scene__vars"></div><ol class="mg-beats"></ol>';
-          box.querySelector("b").textContent = `장면 ${k + 1} · ${fmtSec((sc.beats[0]?.frame ?? s.from) / F)}`;
-          box.querySelector(".mg-scene__tpl").textContent = `${sc.template} · ${TPL[sc.template]?.name || ""}`;
-          const imgs = box.querySelector(".mg-sc__imgs");
-          const vb = box.querySelector(".mg-scene__vars");
-          for (const [key, v] of Object.entries(sc.vars || {})) {
-            if (/\.(png|jpe?g|webp|gif|svg|avif|mp4)$/i.test(String(v))) {
-              const im = document.createElement(/\.mp4$/i.test(String(v)) ? "video" : "img");
-              im.src = `${getAgentOrigin()}${API}/assets/${encodeURIComponent(st.pid)}/${String(v).split("/").map(encodeURIComponent).join("/")}`;
-              if (im instanceof HTMLVideoElement) { im.controls = true; im.muted = true; im.preload = "metadata"; }
-              im.title = `${key}: ${v}`;
-              im.alt = "";
-              imgs.appendChild(im);
-              continue;
-            }
-            const span = document.createElement("span");
-            span.innerHTML = "<em></em>";
-            span.querySelector("em").textContent = key;
-            span.append(String(v));
-            vb.appendChild(span);
-          }
-          const slots = TPL[sc.template]?.slots || [];
-          box.querySelector(".mg-beats").replaceChildren(...sc.beats.map((b, i) => beatRow(b, slots[i] || "", "slot")));
-          return box;
-        }));
-        const tplEl = li.querySelector(".mg-scene__head .mg-scene__tpl");
-        if (tplEl) tplEl.textContent = `장면 ${scenes.length}개`;
-      } else {
-        vars.remove();
-        beatsEl.replaceChildren(...s.beats.map((b) => beatRow(b, b.fx ? `${b.fx}${b.zoom ? ` ${b.zoom}x` : ""}` : "", "fx")));
-      }
-      const edits = s.edits || [];
-      li.querySelector(".mg-scene__edits").textContent = edits.length ? `✎ ${edits[edits.length - 1].change || edits[edits.length - 1].request}` : "";
-      li.addEventListener("click", () => selectSeg(s.id, false));
-      li.addEventListener("dblclick", () => {
-        selectSeg(s.id, false);
-        if (st.design?.applied) setView("preview");
-        seekFrame(s.from);
-      });
-      return li;
-    }),
-  );
+      return el;
+    }));
+    body.append(row);
+    for (const f of files) {
+      const c = st.credits?.[f.split("/").pop()];
+      if (c && f.startsWith("web/")) body.append(creditLine(c));
+    }
+  }
+  const lines = st.subs.filter((x) => x.e > s.from + 2 && x.s < s.from + s.durationInFrames - 2);
+  const said = document.createElement("ol");
+  said.className = "mg-scene__said";
+  said.append(...lines.slice(0, s.type === "NONE" ? 2 : 12).map((x) => {
+    const row = document.createElement("li");
+    row.append(textEl("span", "at", `#${x.n}`), x.t);
+    return row;
+  }));
+  if (lines.length > 2 && s.type === "NONE") said.append(textEl("li", "", `… ${lines.length}${t("linesN", "줄")}`));
+  body.append(said);
+  const lastRequest = (s.edits || []).map((e) => e.request || e.change).filter(Boolean).pop();
+  if (lastRequest) body.append(textEl("p", "mg-scene__edits", `✎ ${lastRequest}`));
+  li.addEventListener("click", () => selectSeg(s.id, false));
+  li.addEventListener("dblclick", () => {
+    selectSeg(s.id, false);
+    if (st.design?.applied) setView("preview");
+    seekFrame(s.from);
+  });
+  return li;
+}
+
+/** 외부 자료의 출처 한 줄: 제목 · 작성자 · 이용 조건 · 원본 페이지 */
+function creditLine(c) {
+  const p = textEl("p", "mg-scene__credit", `${t("credit", "출처")}: ${[c.title, c.author, c.license].filter(Boolean).join(" · ")} `);
+  if (/^https:\/\//.test(c.page || "")) {
+    const a = document.createElement("a");
+    a.href = c.page;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = c.source || t("creditPage", "원본 페이지");
+    a.addEventListener("click", (ev) => ev.stopPropagation());
+    p.append(a);
+  }
+  return p;
 }
 
 function selectSeg(sid, scroll) {
@@ -870,7 +1159,8 @@ function selectSeg(sid, scroll) {
   const seg = st.design?.segments.find((s) => s.id === sid);
   if (seg) st.range = { a: seg.from, b: seg.from + seg.durationInFrames };
   if (seg && st.view === "preview") seekFrame(seg.from);
-  renderDoc();
+  for (const li of els.docList.children) li.classList.toggle("is-sel", li.id === `seg-${sid}`);
+  (st.design?.segments || []).forEach((s, i) => els.docBar.children[i]?.classList.toggle("is-sel", s.id === sid));
   if (scroll && st.view === "design") $(`seg-${sid}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   updateEditTarget();
   drawTimeline();
@@ -884,7 +1174,7 @@ function updateEditTarget() {
   } else {
     const seg = st.design?.segments.find((s) => s.id === st.sel);
     if (seg) {
-      els.editTarget.textContent = `${t("editSel", "선택 대상")}: ${seg.id} (${seg.type})`;
+      els.editTarget.textContent = `${t("editSel", "선택 대상")}: ${seg.id}`;
       els.editTarget.classList.add("is-set");
     } else {
       els.editTarget.textContent = t("editNone", "선택 대상: 없음");
@@ -894,9 +1184,10 @@ function updateEditTarget() {
   updateStepsEditOnly();
 }
 
+const canEdit = () => isV3() && Boolean(st.design.segments.length) && st.job?.state !== "running" && pickedAiReady();
+
 function updateStepsEditOnly() {
-  const running = st.job?.state === "running";
-  els.editBtn.disabled = els.editInput.disabled || running || !(st.range || st.sel);
+  els.editBtn.disabled = !canEdit() || !(st.range || st.sel) || !els.editInput.value.trim();
 }
 
 /* ── 미리보기 ─────────────────────────────────────────────────────── */
@@ -927,7 +1218,7 @@ function tick() {
     st.sel = seg.id;
     updateEditTarget();
   }
-  els.segCur.textContent = seg ? `${t("cur", "현재 구간")} ${seg.id} · ${seg.type}${seg.template ? ` · ${seg.template}` : ""}` : "";
+  els.segCur.textContent = seg ? `${t("cur", "현재 장면")} ${seg.id} · ${sourceName(seg.source || seg.type)}` : "";
   els.segPrev.textContent = segs[idx - 1] ? `◀ ${segs[idx - 1].id}` : "◀";
   els.segNext.textContent = segs[idx + 1] ? `${segs[idx + 1].id} ▶` : "▶";
   els.segPrev.disabled = !segs[idx - 1];
@@ -966,9 +1257,8 @@ function drawTimeline() {
   g.fillRect(0, 0, W, H);
   const total = st.project.total_frames || 1;
   const x = (f) => (f / total) * W;
-  const colors = { FULL: "#1fae95", OVERLAY: "#5a4ec0", NONE: "#475569" };
   for (const s of st.design?.segments || []) {
-    g.fillStyle = colors[s.type];
+    g.fillStyle = segColor(s);
     g.fillRect(x(s.from), 6, Math.max(1, x(s.durationInFrames) - 1), 22);
     if (s.id === st.sel) {
       g.strokeStyle = "#fff";
@@ -979,7 +1269,7 @@ function drawTimeline() {
     g.font = "bold 10px Consolas, monospace";
     if (x(s.durationInFrames) > 18) g.fillText(s.id, x(s.from) + 3, 20);
     g.fillStyle = "#ffd166";
-    for (const b of s.beats) g.fillRect(x(b.frame), 27, 2, 5);
+    for (const b of s.beats || []) g.fillRect(x(b.frame), 27, 2, 5);
   }
   g.fillStyle = "#23324a";
   for (const s of st.subs) g.fillRect(x(s.s), 38, Math.max(1, x(s.e - s.s)), 8);
@@ -1054,12 +1344,8 @@ function notifyDone(s) {
   void s;
 }
 
-async function runRender() {
-  if (!st.ready) {
-    if (!confirm(t("confirmPrep", "렌더 엔진이 아직 준비되지 않았습니다. 지금 환경 준비(Node.js·Remotion·Chrome 설치)를 실행할까요?"))) return;
-    await runPrepare();
-    if (!st.ready) return;
-  }
+/** running: 이미 돌고 있는 내보내기를 이어서 보여 줄 때 그 작업 번호 */
+async function runRender(running = "") {
   try {
     if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
   } catch {
@@ -1070,10 +1356,19 @@ async function runRender() {
   setAgentLongOperationActive(true);
   try {
     setRenderBusy(true, 1, t("renderStart", "렌더 준비 중…"));
-    const job = await requestAgent({ method: "POST", path: `${API}/render`, json: { project_id: st.pid } });
+    const job = running ? { job_id: running } : await requestAgent({ method: "POST", path: `${API}/render`, json: { project_id: st.pid } });
     st.renderJob = job.job_id;
+    let missed = 0; // 긴 내보내기 중에 한두 번 답을 못 들었다고 끝내지 않는다
     for (;;) {
-      const s = await requestAgent({ method: "GET", path: `${API}/render/${job.job_id}` });
+      let s;
+      try {
+        s = await requestAgent({ method: "GET", path: `${API}/render/${job.job_id}` });
+        missed = 0;
+      } catch (err) {
+        if (++missed > 20) throw err;
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
       setRenderBusy(true, Number(s.progress || 0), s.message || "");
       document.title = `${Math.round(Number(s.progress || 0))}% · ${baseTitle}`;
       if (s.phase === "ready") {
@@ -1083,6 +1378,7 @@ async function runRender() {
         sessionStorage.setItem(SS.output, s.output_path || "");
         sessionStorage.setItem(SS.name, st.project?.video_name || "");
         sessionStorage.setItem(SS.encoder, s.encoder || "");
+        sessionStorage.setItem(SS.warning, s.warning || "");
         window.location.assign(new URL("download.html", window.location.href).href);
         return;
       }
@@ -1099,7 +1395,7 @@ async function runRender() {
 
 /* ── 이벤트 ───────────────────────────────────────────────────────── */
 
-els.prepare.addEventListener("click", () => void (st.agentOk ? runPrepare() : showInstallAgentDialog(agentInstallDialogOptions())).catch(showError));
+els.btnRef.addEventListener("click", () => void addReference().catch(showError));
 els.pickVideo.addEventListener("click", () => void pickVideo().catch(showError));
 els.drop.addEventListener("click", () => void createProject().catch(showError));
 els.srtFile.addEventListener("change", async () => {
@@ -1120,24 +1416,9 @@ els.dirFile.addEventListener("change", async () => {
   els.dirFile.value = "";
   els.directives.closest("details").open = true;
 });
-els.gap.value = lsGet(LS.gap) || els.gap.value;
-els.gapValue.textContent = `${Number(els.gap.value).toFixed(1)}s`;
-els.gap.addEventListener("input", () => {
-  els.gapValue.textContent = `${Number(els.gap.value).toFixed(1)}s`;
-  lsSet(LS.gap, els.gap.value);
-});
-els.optStill.checked = lsGet(LS.still) !== "0";
-els.optStill.addEventListener("change", () => lsSet(LS.still, els.optStill.checked ? "1" : "0"));
-
-els.styleClose.addEventListener("click", () => els.styleDialog.close());
-for (const r of document.querySelectorAll('#media-opts input[name="media"]')) {
-  r.checked = r.value === st.media;
-  r.addEventListener("change", () => {
-    st.media = r.value;
-    lsSet(LS.media, r.value);
-  });
-}
 els.btnDesign.addEventListener("click", () => void runDesign().catch(showError));
+els.btnFresh.addEventListener("click", () => void runDesign(true).catch(showError));
+els.directives.addEventListener("input", updateSteps);
 els.btnApply.addEventListener("click", () => void applyDesign().catch(showError));
 els.btnRender.addEventListener("click", () => void runRender().catch(showError));
 els.btnOpenDir.addEventListener("click", async () => {
@@ -1281,38 +1562,76 @@ setInterval(() => {
   if (st.job?.state === "running") applyJob(st.job); // 경과 초
 }, 1000);
 document.addEventListener("itz:lang-change", () => {
-  renderStyles();
+  renderReferences();
+  renderRefStyle();
   refreshAll();
 });
 window.addEventListener("itz:ai-setup-ready", () => void checkReadiness().catch(() => {}));
 
+/** 에이전트에 연결되면 한 번: AI 연결 확인 → (통과하면) 설치 → 마지막 프로젝트 열기 */
+async function startSteps() {
+  if (st.started) return;
+  st.started = true;
+  void checkCutout();
+  await Promise.all([checkReadiness().catch(() => {}), loadAiClients(), loadRecent()]);
+}
+
+async function openLastProject() {
+  if (st.pid) return;
+  const last = lsGet(LS.last);
+  const recent = await loadRecent();
+  if (!st.pid && last && (recent?.projects || []).some((p) => p.id === last && p.phase === "ready")) await openProject(last).catch(console.warn);
+}
+
+els.aiGateRetry.addEventListener("click", () => {
+  if (st.agentOld) return askUpdateAgain();
+  st.probed.clear();
+  void loadAiClients(true);
+});
+window.addEventListener("focus", () => {
+  if (st.agentOk && st.aiLoaded && !aiReady()) void loadAiClients(true); // 설정 화면에서 돌아오면 바로 다시 확인
+});
+
+/** MP4 와 같은 글꼴 파일로 미리보기를 그린다 */
+function loadFonts() {
+  for (const [family, weight, file] of [["Pretendard", "700", "Pretendard-Bold.otf"], ["Pretendard", "900", "Pretendard-Black.otf"], ["JetBrains Mono", "700", "JetBrainsMono-Bold.ttf"]]) {
+    const face = new FontFace(family, `url(${getAgentOrigin()}${API}/fonts/${file})`, { weight });
+    face.load().then((f) => {
+      document.fonts.add(f);
+      renderer.invalidate();
+    }).catch(() => {}); // 못 받으면 화면 글꼴로 그린다
+  }
+}
+
 async function boot() {
-  renderStyles();
+  loadFonts();
+  renderReferences();
   renderAiClients();
   updateSteps();
   void showAdSense("editorAboveWorkspace", "#editor-ad-above-path");
   void showAdSense("editorBelowExport", "#editor-ad-below-export");
   requestAnimationFrame(tick);
   startConnectionMonitor({
-    onStatus: (detail) => {
-      st.agentOk = Boolean(detail?.ok);
-      applyConnectionStatusDot(els.connection, detail);
+    onChange: (_ok, detail) => {
+      setAgent(detail);
+      applyConnectionStatusDot(els.connection, Boolean(detail?.ok), detail);
       els.connection.classList.add("mg-chip");
       if (!st.agentOk && detail?.error) els.connection.title = formatAgentConnectionError(detail.error);
       updateSteps();
+      renderAiGate();
+      if (st.agentOk && detail?.apiReady !== false) void startSteps().catch(console.warn); // 화면을 연 뒤에 에이전트가 켜진 경우
     },
   });
   try {
     await primeLocalNetworkAccess();
     const connected = await checkAgentConnection();
-    st.agentOk = Boolean(connected?.ok);
-    applyConnectionStatusDot(els.connection, connected);
+    setAgent(connected);
+    renderAiGate();
+    updateSteps();
+    applyConnectionStatusDot(els.connection, Boolean(connected?.ok), connected);
     els.connection.classList.add("mg-chip");
-    if (!st.agentOk) return;
-    await Promise.all([checkReadiness(), loadAiClients(), loadStyles()]);
-    const recent = await loadRecent();
-    const last = lsGet(LS.last);
-    if (last && (recent?.projects || []).some((p) => p.id === last && p.phase === "ready")) await openProject(last);
+    if (!st.agentOk || connected?.apiReady === false) return; // API 가 준비되면 위 감시가 시작한다
+    await startSteps();
   } catch (err) {
     console.warn(err);
   }
@@ -1348,7 +1667,7 @@ function renderUserImages() {
     put.type = "button";
     put.className = "mg-btn mg-btn--sm";
     put.textContent = t("uimgPut", "자막에 넣기");
-    put.disabled = !st.design?.segments?.length;
+    put.disabled = !isV3();
     put.title = put.disabled ? t("uimgNeedDesign", "먼저 설계서를 만들어 주세요") : "";
     put.addEventListener("click", () => openPlaceDialog(im));
     const del = document.createElement("button");
@@ -1419,11 +1738,8 @@ els.uimgPlace.addEventListener("click", async () => {
   els.uimgPlace.disabled = true;
   try {
     const res = await requestAgent({ method: "POST", path: `${API}/project/${st.pid}/design/place-image`,
-      json: { file: placing.name, sub, sub_end: subEnd, caption: els.uimgCaption.value.trim() } });
-    st.design = res.design;
+      json: { client: st.aiClient, model: st.aiModel, effort: st.aiEffort, file: placing.name, sub, sub_end: subEnd, caption: els.uimgCaption.value.trim() } });
     els.uimgDialog.close();
-    refreshAll();
-    const first = st.subs.find((s) => s.n === sub);
-    if (first) seekFrame(first.s);
+    followJob(res);
   } catch (err) { showError(err); } finally { els.uimgPlace.disabled = false; }
 });

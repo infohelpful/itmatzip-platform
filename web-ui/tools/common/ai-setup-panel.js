@@ -1,7 +1,7 @@
 /** Shared installation status for AI tools. The agent remains the source of truth. */
 import { checkAgentConnection, fetchAgent, getAgentOrigin } from './bridge.js?v=lna30';
 import { getAgentDownloadHref } from './agent-install-ui.js?v=lna22';
-import { TOOLS, running, failed, setupRows, setupGatePhase, jobProgress } from './ai-setup-state.js?v=4';
+import { TOOLS, running, failed, setupRows, setupGatePhase, jobProgress } from './ai-setup-state.js?v=5';
 const number = v => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
 const mb = v => `${(v / 1048576).toFixed(0)} MB`;
 
@@ -90,7 +90,7 @@ export function mountAiSetupPanel(toolId) {
   function waitingLabel() { return running(job) ? '설치 대기' : autoStarted ? '미설치' : '대기'; }
   function renderGate() {
     const phase = setupGatePhase(toolId, { agentOk, apiStarting, readiness, job, optionalJobs: [optional.gpuJob, optional.alignmentJob] });
-    const blocked = phase !== 'ready' && !(phase === 'setup' && window.__itzSuppressAiGate && readiness && config.ready(readiness));
+    const blocked = phase !== 'ready' && !(phase === 'setup' && config.inline && readiness) && !(phase === 'setup' && window.__itzSuppressAiGate && readiness && config.ready(readiness));
     root.hidden = blocked;
     if (!blocked) { if (gate.open) gate.close(); return; }
     if (!gate.open) gate.showModal();
@@ -121,7 +121,7 @@ export function mountAiSetupPanel(toolId) {
       else {
         for (const row of rows) {
           if (row.state === 'running') { const info = runningInfo(job); addRow(row.label, info.state, info.detail, null, info.pct, gateRows); continue; }
-          const detail = row.state === 'failed' ? error || job?.error || '설치에 실패했습니다.' : '';
+          const detail = row.state === 'failed' ? error || job?.error || (config.inline && job?.detail) || '설치에 실패했습니다.' : '';
           addRow(row.label, row.state === 'ready' ? '완료' : row.state === 'failed' ? '실패' : waitingLabel(), detail, null, null, gateRows);
         }
         // 필수 항목은 끝났지만 사용자가 고른 추가 모델(예: Vocal Remover RoFormer)을 설치 중인 경우
@@ -165,7 +165,7 @@ export function mountAiSetupPanel(toolId) {
     for (const row of rows) {
       if (row.state === 'running') { const info = runningInfo(job); addRow(row.label, info.state, info.detail, null, info.pct); continue; }
       const retry = row.state === 'failed' || row.state === 'waiting' && row.key === firstMissing && autoStarted && !running(job);
-      const detail = row.state === 'failed' ? error || job?.error || '설치에 실패했습니다.' : retry ? '설치 상태를 확인해 주세요.' : '';
+      const detail = row.state === 'failed' ? error || job?.error || (config.inline && job?.detail) || '설치에 실패했습니다.' : retry ? '설치 상태를 확인해 주세요.' : '';
       const action = retry ? button('다시 시도', () => void start(true)) : null;
       addRow(row.label, row.state === 'ready' ? '완료' : row.state === 'failed' ? '실패' : waitingLabel(), detail, action);
     }
@@ -235,7 +235,8 @@ export function mountAiSetupPanel(toolId) {
         if (!collapsedOnReady && expanded && !running(job) && !running(optional.gpuJob) && !running(optional.alignmentJob)) { collapsedOnReady = true; expanded = false; body.hidden = true; head.setAttribute('aria-expanded', 'false'); }
       } else {
         readyNotified = false;
-        if (!running(job) && !failed(job) && !autoStarted) { autoStarted = true; busy = false; await start(); }
+        // 도구 화면이 앞 단계(예: AI 연결 확인)를 끝낼 때까지 설치 시작을 미룰 수 있다
+        if (!running(job) && !failed(job) && !autoStarted && !window.__itzSetupHold) { autoStarted = true; busy = false; await start(); }
       }
     } catch (e) { error = e instanceof Error ? e.message : String(e); render(); }
     finally { busy = false; }
