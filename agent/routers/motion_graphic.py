@@ -1,7 +1,7 @@
-"""모션그래픽도구 FastAPI 라우터 — docs/motion-graphic-spec.md.
+"""모션그래픽도구 FastAPI 라우터 — docs/motion-graphic-spec-v3.md.
 
-흐름: 영상+SRT(project/init) → 스타일 프리셋 + 설계하기(design) → 수정 요청(design/edit) → 설계대로 적용(design/apply)
-→ MP4 내보내기(render, 적용된 설계서가 있어야만).
+흐름: 영상+SRT(project/init) → 참고 영상(references) → 설계(design: 스타일 분석 → 소스 판단 → 자료 검색 → 장면 → 화면 점검) → 장면 수정(design/edit)
+→ MP4 내보내기(render). 이전 방식(v2) 설계서는 보기와 내보내기만 된다.
 
 기존 플랫폼 규칙대로 prefix 는 /api/tools/motion-graphic (브라우저 → Go :19876 → 여기 :19877).
 """
@@ -19,13 +19,17 @@ from pydantic import BaseModel, Field
 from common.media_paths import normalize_media_path
 from engines import motion_graphic as mg
 from engines import motion_graphic_ai as mg_ai
+from engines import motion_graphic_assets as mg_assets
 from engines import motion_graphic_design as mg_design
+from engines import motion_graphic_plan as mg_plan
+from engines import motion_graphic_reference as mg_ref
 from engines import motion_graphic_styles as mg_styles
 from engines import motion_graphic_ctx as mgx
 
 router = APIRouter(prefix="/api/tools/motion-graphic", tags=["motion-graphic"])
 
 _VIDEO_EXT = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"}
+_AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"}
 _VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
                 ".mkv": "video/x-matroska", ".avi": "video/x-msvideo"}
 
@@ -103,7 +107,7 @@ def get_prepare_status() -> PrepareStatus:
 # ── 프로젝트 ───────────────────────────────────────────────────────────
 
 class ProjectInitBody(BaseModel):
-    video_path: str = Field(..., min_length=1, description="로컬 MP4 경로")
+    video_path: str = Field(..., min_length=1, description="로컬 영상 또는 음원 경로")
     srt_path: str | None = Field(None, description="로컬 SRT 경로 (srt_text 와 둘 중 하나)")
     srt_text: str | None = Field(None, max_length=4_000_000, description="SRT 본문 (브라우저에서 읽은 내용)")
     srt_name: str | None = Field(None, max_length=200)
@@ -132,7 +136,7 @@ def _read_srt(path: Path) -> str:
 
 @router.post("/project/init")
 def post_project_init(body: ProjectInitBody) -> dict[str, Any]:
-    video = _resolve_file(body.video_path, _VIDEO_EXT, "영상")
+    video = _resolve_file(body.video_path, _VIDEO_EXT | _AUDIO_EXT, "영상·음원")
     srt_name = body.srt_name or "source.srt"
     if body.srt_text and body.srt_text.strip():
         srt_text = body.srt_text
@@ -142,10 +146,8 @@ def post_project_init(body: ProjectInitBody) -> dict[str, Any]:
         srt_name = srt_file.name
     else:
         sibling = next((video.with_suffix(ext) for ext in (".srt", ".SRT") if video.with_suffix(ext).is_file()), None)
-        if sibling is None:
-            raise HTTPException(status_code=400, detail="SRT 자막을 선택해 주세요 (영상과 같은 이름의 .srt 도 자동 인식).")
-        srt_text = _read_srt(sibling)
-        srt_name = sibling.name
+        srt_text = _read_srt(sibling) if sibling else None  # 자막이 없으면 음성을 인식해 만든다
+        srt_name = sibling.name if sibling else ""
     try:
         pid = mg.create_project(video, srt_text, srt_name)
     except (ValueError, RuntimeError) as exc:
@@ -171,8 +173,11 @@ def _project_or_404(pid: str) -> str:
 def get_project(pid: str, include: str = Query("", description="subs,waveform 콤마 구분")) -> dict[str, Any]:
     _project_or_404(pid)
     meta = mg.load_project(pid)
-    out: dict[str, Any] = {"project": meta, "design": mg_design.load_design(pid), "job": mg_design.project_status(pid)}
+    out: dict[str, Any] = {"project": meta, "design": mg_design.load_design(pid), "job": mg_design.project_status(pid),
+                           "credits": mg_assets.read_credits(mg.project_dir(pid) / "assets")}
     wants = {x.strip() for x in include.split(",") if x.strip()}
+    out["render_job"] = mg.running_render(pid)
+    out["resume"] = mg_plan.unfinished(pid) if meta.get("phase") == "ready" and (out["job"] or {}).get("state") != "running" else None
     if meta.get("phase") == "ready":
         analysis = mg._read_json(mg.project_dir(pid) / "analysis.json")
         if isinstance(analysis, dict):
@@ -217,38 +222,128 @@ def get_styles(exclude: str | None = Query(None)) -> dict[str, Any]:
 
 
 @router.get("/ai/clients")
-def get_ai_clients() -> dict[str, Any]:
-    return {"clients": mg_ai.clients_status()}
+def get_ai_clients(refresh: bool = Query(False)) -> dict[str, Any]:
+    clients = mg_ai.clients_status(refresh)
+    return {"clients": clients, "refreshing": mg_ai.status_refreshing(), "settings_url": mg_ai.SETTINGS_URL}
+
+
+class AiCheckBody(BaseModel):
+    client: str
+
+
+@router.post("/ai/check")
+def post_ai_check(body: AiCheckBody) -> dict[str, Any]:
+    """짧은 시험 질문을 보내 실제로 답하는지 확인한다. 결과는 /ai/clients 로 본다."""
+    try:
+        mg_ai.check_client(body.client)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_ai_clients()
+
+
+@router.get("/ai/models")
+def get_ai_models(client: str) -> dict[str, Any]:
+    """AI 별로 고를 수 있는 모델 목록. 빈 목록이면 화면은 '기본 모델'만 보여준다."""
+    return {"client": client, "models": mg_ai.models_for(client)}
 
 
 class DesignBody(BaseModel):
     client: str
-    style: str | None = None   # 보관함 디자인 id. 없으면 새 디자인
-    media: str = "photo"        # 소재 방식: photo | logo | emoji | video(사진+짧은 클립)
+    model: str = ""             # 빈 값 = 그 AI 의 기본 모델
+    effort: str = ""            # 빈 값 = 자동 | low | medium | high | xhigh
     directives: str = Field("", max_length=20000)
     instruction: str = Field("", max_length=2000)
+    start_sec: float | None = Field(None, ge=0)   # 일부 구간만 설계 (둘 다 있을 때)
+    end_sec: float | None = Field(None, ge=0)
+    fresh: bool = False         # 중간에 멈춘 설계가 있어도 처음부터 다시
 
 
 class EditBody(BaseModel):
     client: str
-    request: str = Field(..., max_length=1000)
+    model: str = ""
+    effort: str = ""
+    request: str = Field("", max_length=1000)
     segment_id: str | None = None
     frame: int | None = None
-    fetch_more: bool = False         # 자료(이미지·로고)가 부실하면 웹에서 더 받아 보강
-    detail: bool = False             # 구간 다시 설계: 더 촘촘하게(장면·키워드·효과)
+    source: str | None = None        # 이 장면의 소스를 직접 정함: GRAPHIC | PRODUCT | PHOTO | VIDEO | SOURCE | NONE
+    use: list[str] = Field(default_factory=list, max_length=8)  # 꼭 쓸 자료 id
     start_frame: int | None = None   # 타임라인에서 고른 시간 범위 (원본 fps 프레임)
     end_frame: int | None = None
+    search: bool = False             # 이 장면에 쓸 사진·영상을 웹에서 새로 찾는다
 
 
-class TypeBody(BaseModel):
-    type: str
+# ── 참고 영상 ──────────────────────────────────────────────────────────
+
+class ReferenceBody(BaseModel):
+    path: str = Field(..., max_length=1000)
+
+
+class ReferenceOrderBody(BaseModel):
+    keys: list[str] = Field(..., max_length=mg_ref.MAX_REFERENCES)
+
+
+@router.get("/project/{pid}/references")
+def get_references(pid: str) -> dict[str, Any]:
+    _project_or_404(pid)
+    return {"items": mg_plan.list_references(pid), "max": mg_ref.MAX_REFERENCES}
+
+
+@router.post("/project/{pid}/references")
+def post_reference(pid: str, body: ReferenceBody) -> dict[str, Any]:
+    _project_or_404(pid)
+    try:
+        path = _resolve_file(body.path, _VIDEO_EXT, "참고 영상")
+        return {"items": mg_plan.add_reference(pid, str(path)), "max": mg_ref.MAX_REFERENCES}
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/project/{pid}/references/order")
+def post_reference_order(pid: str, body: ReferenceOrderBody) -> dict[str, Any]:
+    """순서 바꾸기와 빼기. 첫 번째가 메인이고, 목록에 없는 것은 뺀다."""
+    _project_or_404(pid)
+    try:
+        return {"items": mg_plan.order_references(pid, body.keys), "max": mg_ref.MAX_REFERENCES}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/references/{key}/{name}")
+def get_reference_image(key: str, name: str) -> FileResponse:
+    try:
+        folder = mg_ref.folder_of(key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    path = folder / Path(name).name
+    if path.suffix != ".jpg" or not path.is_file():
+        raise HTTPException(status_code=404, detail="그림이 없습니다.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+@router.get("/fonts/{name}")
+def get_font(name: str) -> FileResponse:
+    """미리보기가 MP4 와 같은 글꼴을 쓰도록 엔진에 든 글꼴을 준다."""
+    path = mg.font_path(name)
+    if not path:
+        raise HTTPException(status_code=404, detail="글꼴이 없습니다.")
+    return FileResponse(path, media_type="font/otf" if path.suffix == ".otf" else "font/ttf",
+                        headers={"Cache-Control": "max-age=604800"})
+
+
+def _media_url(request: Request, pid: str) -> str:
+    """Remotion 이 원본을 읽을 주소 — 이 요청이 들어온 같은 서버의 /media (Range 지원)."""
+    return f"{str(request.base_url).rstrip('/')}/api/tools/motion-graphic/media/{pid}"
 
 
 @router.post("/project/{pid}/design")
-def post_design(pid: str, body: DesignBody) -> dict[str, Any]:
+def post_design(pid: str, body: DesignBody, request: Request) -> dict[str, Any]:
     _project_or_404(pid)
     try:
-        return mg_design.start(pid, body.client, body.style, body.directives, body.instruction, body.media)
+        mg_ai.require_connected(body.client)
+        span = (body.start_sec, body.end_sec) if body.start_sec is not None and body.end_sec is not None else None
+        if span and span[1] - span[0] < 3:
+            raise ValueError("설계할 구간은 3초 이상이어야 합니다.")
+        return mg_plan.start(pid, body.client, body.directives, body.instruction, body.model, body.effort, span, _media_url(request, pid), body.fresh)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -257,7 +352,8 @@ def post_design(pid: str, body: DesignBody) -> dict[str, Any]:
 def post_design_edit(pid: str, body: EditBody) -> dict[str, Any]:
     _project_or_404(pid)
     try:
-        return mg_design.start_edit(pid, body.client, body.request, body.segment_id, body.frame, body.start_frame, body.end_frame, body.fetch_more, body.detail)
+        mg_ai.require_connected(body.client)
+        return mg_plan.start_edit(pid, body.client, body.request, body.segment_id, body.frame, body.start_frame, body.end_frame, body.source, body.use, body.model, body.effort, body.search)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -268,6 +364,9 @@ class UserImageBody(BaseModel):
 
 
 class PlaceImageBody(BaseModel):
+    client: str
+    model: str = ""
+    effort: str = ""
     file: str = Field(..., max_length=200)
     sub: int
     sub_end: int | None = None
@@ -301,17 +400,9 @@ def delete_user_image(pid: str, name: str) -> dict[str, Any]:
 def post_place_image(pid: str, body: PlaceImageBody) -> dict[str, Any]:
     _project_or_404(pid)
     try:
-        return {"design": mg_design.place_user_image(pid, body.file, body.sub, body.sub_end, body.caption)}
+        mg_ai.require_connected(body.client)
+        return mg_plan.start_place(pid, body.client, body.file, body.sub, body.sub_end, body.caption, body.model, body.effort)
     except (ValueError, RuntimeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/project/{pid}/design/segment/{sid}/type")
-def post_design_type(pid: str, sid: str, body: TypeBody) -> dict[str, Any]:
-    _project_or_404(pid)
-    try:
-        return {"design": mg_design.set_type(pid, sid, body.type)}
-    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -319,12 +410,19 @@ class SegmentBody(BaseModel):
     segment: dict[str, Any]
 
 
+@router.get("/project/{pid}/scene-guide")
+def get_scene_guide(pid: str) -> dict[str, Any]:
+    """장면 형식 설명과 쓸 수 있는 자료 (MCP 용)."""
+    _project_or_404(pid)
+    return mg_plan.scene_guide(pid)
+
+
 @router.post("/project/{pid}/design/segment/{sid}")
 def post_design_segment(pid: str, sid: str, body: SegmentBody) -> dict[str, Any]:
-    """구간 하나를 그대로 저장 (MCP·외부 편집용). 검증·하이라이트 위치·추적은 서버가 다시 한다."""
+    """장면 하나를 그대로 저장 (MCP·외부 편집용). 형식·배치 검사는 서버가 다시 한다."""
     _project_or_404(pid)
     try:
-        return {"design": mg_design.save_segment(pid, sid, body.segment)}
+        return {"design": mg_plan.save_scene(pid, sid, body.segment)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -341,7 +439,7 @@ def post_design_apply(pid: str, value: bool = Query(True)) -> dict[str, Any]:
 @router.get("/project/{pid}/design/thumb/{sid}")
 def get_design_thumb(pid: str, sid: str) -> FileResponse:
     _project_or_404(pid)
-    path = mg_design.thumb_path(pid, sid)
+    path = mg_plan.thumb(pid, sid) or mg_design.thumb_path(pid, sid)
     if not path:
         raise HTTPException(status_code=404, detail="썸네일이 없습니다.")
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -398,10 +496,8 @@ class RenderBody(BaseModel):
 @router.post("/render")
 def post_render(body: RenderBody, request: Request) -> dict[str, Any]:
     _project_or_404(body.project_id)
-    # Remotion 이 원본을 읽을 주소 — 이 요청이 들어온 같은 서버의 /media (Range 지원)
-    media_url = f"{str(request.base_url).rstrip('/')}/api/tools/motion-graphic/media/{body.project_id}"
     try:
-        return mg.start_render(body.project_id, media_url)
+        return mg.start_render(body.project_id, _media_url(request, body.project_id))
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

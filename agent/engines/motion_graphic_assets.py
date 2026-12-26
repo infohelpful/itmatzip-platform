@@ -1,476 +1,446 @@
-"""모션그래픽 에셋 수집 — AI 가 설계서에 적은 검색어로 웹에서 로고·사진을 받아 프로젝트 assets/web/ 에 둔다.
+"""모션그래픽 외부 자료 — 후보 주소의 이용 조건을 자료 사이트에서 직접 확인하고 내려받는다.
 
-- 출처: 위키데이터(이름이 정해진 대상의 공식 로고·대표 이미지) → Wikimedia Commons, Openverse(Flickr 등 수십 곳), NASA, 그리고 무료 API 키가 있으면 Pexels · Pixabay. Openverse(사진, 상업적 이용 가능 라이선스만)
-- 밖으로 나가는 것은 검색어(예: "Windows 11 logo")뿐이다. 영상·자막·사용자 정보는 보내지 않는다.
-- 받은 파일마다 출처·작성자·라이선스를 assets/credits.json 에 남긴다 (영상 설명란 표기용).
-- 다운로드는 정해진 이미지 호스트(https)만, 한 장 15MB 까지.
+- AI 는 페이지 주소만 낸다. 작성자·이용 조건·원본 파일 주소는 AI 의 말을 믿지 않고 그 사이트의 공개 API 로 다시 읽는다.
+- 받는 곳: Wikimedia Commons, NASA, Openverse, Flickr. 상업적 이용과 편집이 허용된 것만.
+- 어느 후보가 맞는지는 제목으로 고르지 않는다. 받은 그림을 AI 가 보고 정한다 (motion_graphic_search.py).
+- 밖으로 나가는 것은 검색어와 페이지 주소뿐이다. 영상·자막·사용자 정보는 보내지 않는다.
+- 내려받기: https 만, 정해진 사이트만. 다른 주소로 넘어갈 때마다 다시 검사하고 내부망 주소는 막는다. 사진 15MB, 영상 80MB 까지.
 """
 from __future__ import annotations
 
+import io
+import ipaddress
 import json
-import os
 import re
+import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from common.bin_manager import get_ffmpeg_exe
+from PIL import Image, ImageOps
+
+from common.bin_manager import get_ffmpeg_exe, get_ffprobe_exe
+from common.subprocess_util import no_window_creationflags
 
 _UA = "ItMatZipTools-MotionGraphic/1.0 (asset search; https://tools.itmatzip.com)"
-_ALLOWED_DOMAINS = ("wikimedia.org", "staticflickr.com", "openverse.org", "rawpixel.com", "stocksnap.io", "pexels.com",
-                    "pixabay.com", "unsplash.com", "nasa.gov")
-_MAX_BYTES = 15 * 1024 * 1024
-_MAX_VIDEO_BYTES = 80 * 1024 * 1024
-_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/svg+xml": ".svg"}
-KINDS = ("logo", "photo", "screenshot", "video")
-_COMMONS_SLOTS = threading.BoundedSemaphore(2)
-_OTHER_SLOTS = threading.BoundedSemaphore(4)
+_ALLOWED = ("wikimedia.org", "nasa.gov", "openverse.org", "staticflickr.com", "flickr.com", "rawpixel.com", "stocksnap.io")
+MAX_IMAGE = 15 * 1024 * 1024
+MAX_VIDEO = 80 * 1024 * 1024
+MIN_IMAGE = (640, 400)     # 긴 변, 짧은 변
+MIN_VIDEO_H = 340
+MAX_SIDE = 3000
+_COMMONS = "https://commons.wikimedia.org/w/api.php?"
+_WAIT_MAX = 20.0           # 막혔을 때 그 자리에서 기다려 주는 가장 긴 시간
+_WAITS = (5.0, 15.0)       # 다시 물을 때마다 더 오래 쉰다 (사이트가 더 길게 요구하면 그보다 넉넉히)
+_BLOCK_SEC = 180.0         # 그래도 막히면 이 사이트를 쉬는 시간 (사이트가 더 길게 요구하면 그만큼)
+_FILE_GAP = 5.0            # 파일을 받는 요청 사이 간격 (조회는 0.4초). 원본 파일을 몰아 받으면 사이트가 10분씩 막는다
 
 
-def _get_json(url: str, timeout: float = 12, headers: dict[str, str] | None = None) -> Any:
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json", **(headers or {})})
-    host = urllib.parse.urlparse(url).hostname or ""
-    slot = _COMMONS_SLOTS if host.endswith("wikimedia.org") else _OTHER_SLOTS
-    with slot:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+class Blocked(OSError):
+    """자료 사이트가 요청을 잠시 막았다. 다른 사이트로 넘어간다."""
 
 
-def _strip_html(s: str) -> str:
-    return re.sub(r"<[^>]+>", "", s or "").strip()[:200]
+# ── 요청 ───────────────────────────────────────────────────────────────
+
+def check_url(url: str) -> str:
+    """https, 허용한 사이트, 바깥 주소인지 확인하고 사이트 이름을 돌려준다."""
+    parts = urllib.parse.urlparse(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or parts.port not in (None, 443) or parts.username:
+        raise ValueError(f"https 주소만 받을 수 있습니다: {host}")
+    if not any(host == d or host.endswith("." + d) for d in _ALLOWED):
+        raise ValueError(f"허용되지 않은 사이트입니다: {host}")
+    try:
+        found = {x[4][0] for x in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)}
+    except OSError as exc:
+        raise OSError(f"사이트를 찾을 수 없습니다: {host}") from exc
+    if not found or not all(ipaddress.ip_address(ip.split("%")[0]).is_global for ip in found):
+        raise ValueError(f"내부망 주소는 받을 수 없습니다: {host}")
+    return host
 
 
-def _commons_candidate(page: dict[str, Any]) -> dict[str, Any] | None:
-    info = (page.get("imageinfo") or [{}])[0]
-    meta = info.get("extmetadata") or {}
-    url = info.get("thumburl") or info.get("url")
-    if not url:
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_Redirects)
+_site_locks: dict[str, threading.Lock] = {}
+_site_last: dict[str, float] = {}
+_site_blocked: dict[str, float] = {}
+_guard = threading.Lock()
+
+
+def _site(host: str) -> str:
+    return host if host.startswith(("images-", "api.", "upload.")) else ".".join(host.split(".")[-2:])
+
+
+def _open(url: str, timeout: float, accept: str) -> Any:
+    """한 사이트에는 한 번에 하나씩, 조금씩 띄워서 요청한다. 막히면 점점 오래 기다리며 다시 하고, 그래도 막히면 그 사이트를 쉰다."""
+    host = check_url(url)
+    site = _site(host)
+    with _guard:
+        lock = _site_locks.setdefault(site, threading.Lock())
+    for attempt in range(len(_WAITS) + 1):
+        with lock:
+            if _site_blocked.get(site, 0) > time.time():
+                raise Blocked(f"{host} 이(가) 요청을 잠시 막았습니다.")
+            time.sleep(max(0.0, _site_last.get(site, 0) + (_FILE_GAP if accept == "*/*" else 0.4) - time.time()))
+            _site_last[site] = time.time()
+        try:
+            return _opener.open(urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": accept}), timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 503):
+                raise
+            after = str(exc.headers.get("Retry-After") or "")
+            asked = float(after) if after.isdigit() else 0.0
+            wait = max(asked * 1.3, _WAITS[min(attempt, len(_WAITS) - 1)])
+            if attempt >= len(_WAITS) or wait > _WAIT_MAX:
+                _site_blocked[site] = time.time() + max(_BLOCK_SEC, asked)
+                raise Blocked(f"{host} 이(가) 요청을 잠시 막았습니다.") from exc
+            time.sleep(wait)
+    raise Blocked(host)
+
+
+def _get_json(url: str, timeout: float = 15) -> Any:
+    with _open(url, timeout, "application/json") as r:
+        return json.loads(r.read(8 * 1024 * 1024).decode("utf-8"))
+
+
+def _read(url: str, limit: int, timeout: float) -> bytes:
+    with _open(url, timeout, "*/*") as r:
+        if int(r.headers.get("Content-Length") or 0) > limit:
+            raise ValueError(f"파일이 {limit // 1024 // 1024}MB 를 넘습니다.")
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"파일이 {limit // 1024 // 1024}MB 를 넘습니다.")
+    return data
+
+
+# ── 이용 조건 ──────────────────────────────────────────────────────────
+
+def license_ok(name: str) -> bool:
+    """상업적 이용과 편집이 모두 되는 조건만. 이름을 모르면 쓰지 않는다."""
+    up = re.sub(r"[\s_]+", "-", (name or "").upper())
+    if re.search(r"(^|-)(NC|ND)(-|$)|NONCOMMERCIAL|NO-?DERIV|FAIR-USE", up):
+        return False
+    return bool(re.match(r"(CC-?0|PDM?(-|$)|PUBLIC-DOMAIN|NASA|CC-BY|BY(-SA)?(-|$)|NO-RESTRICTIONS|ATTRIBUTION$)", up))
+
+
+def needs_credit(name: str) -> bool:
+    return bool(re.search(r"\bBY\b|ATTRIBUTION", (name or "").upper().replace("-", " ")))
+
+
+def _plain(s: Any, n: int = 160) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(s or ""))).strip()[:n]
+
+
+# ── 페이지 주소 → 후보 ─────────────────────────────────────────────────
+
+def parse_page(url: str) -> tuple[str, str] | None:
+    """페이지 주소에서 (사이트, 자료 이름) 을 뽑는다. 모르는 사이트면 None."""
+    parts = urllib.parse.urlparse(str(url or "").strip())
+    host, path = (parts.hostname or "").lower(), urllib.parse.unquote(parts.path)
+    if host.endswith("wikimedia.org") or host.endswith("wikipedia.org"):
+        m = re.search(r"/(?:File|파일):([^/?#]+)$", path) or re.search(r"/wikipedia/commons/(?:thumb/|transcoded/)?[0-9a-f]/[0-9a-f]{2}/([^/]+)", path)
+        title = m.group(1) if m else (urllib.parse.parse_qs(parts.query).get("title") or [""])[0].removeprefix("File:")
+        return ("commons", title.replace("_", " ").strip()) if "." in title else None
+    if host == "images.nasa.gov":
+        m = re.search(r"/details[-/]([^/?#]+?)(?:\.html)?$", path)
+        return ("nasa", m.group(1)) if m else None
+    if host == "images-assets.nasa.gov":
+        m = re.match(r"/(?:image|video)/([^/]+)/", path)
+        return ("nasa", m.group(1)) if m else None
+    if host.endswith("openverse.org"):
+        m = re.search(r"/images?/([0-9a-f-]{36})", path)
+        return ("openverse", m.group(1)) if m else None
+    if host in ("www.flickr.com", "flickr.com"):
+        m = re.match(r"/photos/([^/]+)/(\d+)", path)
+        return ("flickr", f"{m.group(1)}/{m.group(2)}") if m else None
+    return None
+
+
+def _from_commons(page: dict[str, Any]) -> dict[str, Any] | None:
+    info = (page.get("videoinfo") or page.get("imageinfo") or [None])[0]
+    if not info or not info.get("url"):
         return None
-    return {"source": "Wikimedia Commons", "title": page.get("title", ""), "url": url, "page": info.get("descriptionurl"),
-            "mime": info.get("mime"), "width": info.get("thumbwidth") or info.get("width"), "height": info.get("thumbheight") or info.get("height"),
-            "size": info.get("size"),
-            "license": _strip_html((meta.get("LicenseShortName") or {}).get("value", "")),
-            "author": _strip_html((meta.get("Artist") or {}).get("value", ""))}
+    meta = info.get("extmetadata") or {}
+    get = lambda k: _plain((meta.get(k) or {}).get("value"))  # noqa: E731
+    mime = str(info.get("mime") or "")
+    title = re.sub(r"^File:", "", str(page.get("title") or ""))
+    out = {"site": "Wikimedia Commons", "title": title, "about": get("ImageDescription"), "date": get("DateTimeOriginal")[:40], "page": info.get("descriptionurl"),
+           "author": get("Artist") or "Wikimedia Commons", "license": get("LicenseShortName"), "license_url": _plain((meta.get("LicenseUrl") or {}).get("value")),
+           "w": info.get("width"), "h": info.get("height")}
+    if mime.startswith("video/") or mime == "application/ogg":
+        files = [{"url": info["url"], "h": info.get("height") or 0, "size": info.get("size") or 0}]
+        for d in info.get("derivatives") or []:
+            files.append({"url": d.get("src"), "h": d.get("height") or 0, "size": round((d.get("bandwidth") or 0) / 8 * (info.get("duration") or 0))})
+        files = [f for f in files if f["url"] and f["size"] <= MAX_VIDEO and f["h"] >= MIN_VIDEO_H]
+        files.sort(key=lambda f: (abs(min(f["h"], 1080) - 1080), f["size"]))
+        return {**out, "kind": "video", "urls": [_https(f["url"]) for f in files]} if files else None
+    if mime in ("image/jpeg", "image/png", "image/webp", "image/tiff", "image/gif"):
+        # 미리 만든 1920 폭 그림이 있으면 그것을, 없으면 원본을 받는다
+        small = info.get("thumburl") if (info.get("width") or 0) > 1920 else None
+        return {**out, "kind": "photo", "urls": [_https(u) for u in (small, info["url"]) if u and not (u == info["url"] and (info.get("size") or 0) > MAX_IMAGE)]}
+    return None
 
 
-def search_commons(q: str, kind: str, limit: int = 8) -> list[dict[str, Any]]:
-    filetype = "filetype:drawing|bitmap" if kind == "logo" else "filetype:bitmap"
-    params = {
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": "6", "gsrlimit": str(limit),
-        "gsrsearch": f"{q} {filetype}", "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size",
-        "iiurlwidth": "1600" if kind != "logo" else "800",
-    }
-    data = _get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params))
-    out = []
-    for page in sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99)):
-        cand = _commons_candidate(page)
-        if cand:
-            out.append(cand)
-    return out
+def _https(url: str) -> str:
+    url = "https://" + url.split("://", 1)[1] if url.startswith("http://") else url
+    url = url.split("?utm_", 1)[0]
+    return urllib.parse.quote(url, safe=":/?&=%~+,;@#!$'()*")
 
 
-def search_commons_video(q: str, limit: int = 8) -> list[dict[str, Any]]:
-    """API 키 없이 이용 가능한 Commons 교육·자료 영상을 찾는다."""
-    params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": "6", "gsrlimit": str(limit),
-              "gsrsearch": f"{q} filetype:video", "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size"}
-    data = _get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params))
-    out = []
-    for page in sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99)):
-        cand = _commons_candidate(page)
-        if cand and cand["mime"] in {"video/webm", "video/ogg"} and (cand["size"] or 0) <= _MAX_VIDEO_BYTES \
-                and (cand["width"] or 0) >= 640 and (cand["height"] or 0) >= 360:
-            out.append(cand)
-    return out
+_COMMONS_PROPS = {"action": "query", "format": "json", "prop": "videoinfo", "viprop": "url|extmetadata|mime|size|derivatives", "viurlwidth": "1920"}
 
 
-def search_wikidata(q: str, kind: str) -> list[dict[str, Any]]:
-    """이름이 정해진 대상(회사·제품·부품·장소)은 위키데이터의 공식 로고(P154)·대표 이미지(P18)를 쓴다 — 동음이의어에 속지 않는다."""
-    plain = " ".join(w for w in re.split(r"\s+", q) if w.lower() not in _GENERIC).strip()
-    if not plain:
-        return []
-    base = "https://www.wikidata.org/w/api.php?format=json&"
-    hits = _get_json(base + urllib.parse.urlencode({"action": "wbsearchentities", "search": plain, "language": "en", "limit": "5"})).get("search", [])
-    if not hits:
-        return []
-    ents = _get_json(base + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(h["id"] for h in hits), "props": "claims|labels",
-                                                      "languages": "en"})).get("entities", {})
-    prop = "P154" if kind == "logo" else "P18"
-    files: list[tuple[str, str]] = []
-    for h in hits:
-        claims = (ents.get(h["id"]) or {}).get("claims", {}).get(prop) or []
-        name = next((c["mainsnak"]["datavalue"]["value"] for c in claims if c.get("mainsnak", {}).get("datavalue")), None)
-        label = h.get("label") or ""
-        lw = [x for x in re.split(r"\W+", label.lower()) if x and x not in _GENERIC]
-        qw = set(x for x in re.split(r"\W+", plain.lower()) if x)
-        hit = sum(1 for x in lw if x in qw)
-        # 찾은 항목의 이름이 검색어와 실제로 맞아야 한다 (추상적인 긴 검색어가 엉뚱한 항목에 걸리는 것을 막는다)
-        if name and lw and hit / len(lw) >= 0.75 and hit / max(1, len(qw)) >= 0.5:
-            files.append((name, label))
-    if not files:
-        return []
-    params = {"action": "query", "format": "json", "titles": "|".join("File:" + n for n, _ in files[:3]), "prop": "imageinfo",
-              "iiprop": "url|extmetadata|mime|size", "iiurlwidth": "1600" if kind != "logo" else "800"}
-    data = _get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params))
-    labels = {"file:" + n.replace("_", " ").lower(): lab for n, lab in files}
-    out = []
-    for page in (data.get("query") or {}).get("pages", {}).values():
-        cand = _commons_candidate(page)
-        if cand:
-            label = labels.get(cand["title"].replace("_", " ").lower(), plain)
-            cand.update(trusted=True, match=label + (" logo" if kind == "logo" else ""), source="Wikidata → Wikimedia Commons")
-            out.append(cand)
-    return out
+def _commons_api(params: dict[str, str]) -> list[dict[str, Any]]:
+    data = _get_json(_COMMONS + urllib.parse.urlencode({**_COMMONS_PROPS, **params}))
+    if "error" in data:  # 200 으로 와도 「지금은 바쁘다」일 수 있다
+        raise Blocked(f"Wikimedia Commons: {data['error'].get('code')}")
+    pages = list((data.get("query") or {}).get("pages", {}).values())
+    return sorted(pages, key=lambda p: p.get("index", 99))
 
 
-def search_openverse(q: str, limit: int = 8) -> list[dict[str, Any]]:
-    params = {"q": q, "page_size": str(limit), "license_type": "commercial", "mature": "false"}
-    data = _get_json("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(params))
-    return [{"source": f"Openverse ({r.get('source', '')})", "title": r.get("title", ""),
-             "match": " ".join([str(r.get("title") or "")] + [str(t.get("name") or "") for t in r.get("tags") or [] if isinstance(t, dict)]),
-             "url": r.get("url"), "page": r.get("foreign_landing_url"),
-             "mime": None, "width": r.get("width"), "height": r.get("height"),
-             "license": f"{(r.get('license') or '').upper()} {r.get('license_version') or ''}".strip(), "author": r.get("creator") or ""}
-            for r in data.get("results", []) if r.get("url")]
+def _nasa_item(item: dict[str, Any]) -> dict[str, Any] | None:
+    meta = (item.get("data") or [{}])[0]
+    nid, kind = str(meta.get("nasa_id") or ""), {"image": "photo", "video": "video"}.get(str(meta.get("media_type")))
+    if not nid or not kind or meta.get("copyright") or meta.get("secondary_creator") == "Getty Images":
+        return None
+    return {"site": "NASA", "kind": kind, "title": _plain(meta.get("title")), "about": _plain(meta.get("description")), "date": str(meta.get("date_created") or "")[:10],
+            "page": f"https://images.nasa.gov/details/{urllib.parse.quote(nid)}", "author": _plain(meta.get("photographer") or meta.get("center") or "NASA"),
+            "license": "NASA (public domain)", "license_url": "https://www.nasa.gov/nasa-brand-center/images-and-media/", "w": None, "h": None, "nasa_id": nid}
 
 
-def _api_key(name: str) -> str:
-    """무료 API 키(선택): 환경변수 PEXELS_API_KEY · PIXABAY_API_KEY 또는 %APPDATA%/ItMatZip/motion-keys.json."""
-    key = os.environ.get(f"{name.upper()}_API_KEY", "").strip()
-    if key:
-        return key
-    try:
-        path = Path(os.environ.get("APPDATA") or Path.home()) / "ItMatZip" / "motion-keys.json"
-        return str(json.loads(path.read_text(encoding="utf-8")).get(name, "")).strip()
-    except (OSError, ValueError):
-        return ""
+def _nasa_files(c: dict[str, Any]) -> list[str]:
+    """사진·영상 파일 주소는 필요할 때 읽는다 (큰 것부터)."""
+    data = _get_json("https://images-api.nasa.gov/asset/" + urllib.parse.quote(c["nasa_id"]))
+    links = [str(x.get("href") or "") for x in (data.get("collection") or {}).get("items", [])]
+    ends = ("~large.mp4", "~medium.mp4", "~orig.mp4", "~small.mp4") if c["kind"] == "video" else ("~large.jpg", "~orig.jpg", "~orig.png", "~medium.jpg")
+    return [_https(link) for end in ends for link in links if link.endswith(end)]
 
 
-def search_nasa(q: str, limit: int = 6) -> list[dict[str, Any]]:
-    """NASA 이미지 라이브러리 (키 없음, 대부분 퍼블릭 도메인) — 우주·항공·초기 컴퓨터 같은 주제."""
-    data = _get_json("https://images-api.nasa.gov/search?" + urllib.parse.urlencode({"q": q, "media_type": "image", "page_size": str(limit)}))
-    out = []
-    for it in (data.get("collection") or {}).get("items", []):
-        meta = (it.get("data") or [{}])[0]
-        thumb = next((l.get("href") for l in it.get("links") or [] if l.get("render") == "image"), None)
-        if not thumb:
+def _from_openverse(r: dict[str, Any]) -> dict[str, Any] | None:
+    if not r.get("url"):
+        return None
+    return {"site": f"Openverse ({r.get('source') or ''})", "kind": "photo", "title": _plain(r.get("title")), "about": _plain(", ".join(str(t.get("name")) for t in (r.get("tags") or [])[:12] if isinstance(t, dict))),
+            "date": "", "page": r.get("foreign_landing_url"), "author": _plain(r.get("creator")), "license": f"CC {str(r.get('license') or '').upper()} {r.get('license_version') or ''}".strip().replace("CC CC0", "CC0").replace("CC PDM", "PDM"),
+            "license_url": r.get("license_url") or "", "w": r.get("width"), "h": r.get("height"), "urls": [_https(r["url"])]}
+
+
+def resolve(pages: list[str]) -> list[tuple[dict[str, Any] | None, str]]:
+    """페이지 주소들 → [(후보 또는 None, 못 쓰는 까닭)]. 이용 조건은 자료 사이트에서 직접 읽는다."""
+    parsed = [parse_page(p) for p in pages]
+    commons: dict[str, dict[str, Any] | None] = {}
+    trouble = ""
+    names = sorted({name for x in parsed if x and x[0] == "commons" for name in [x[1]]})
+    for k in range(0, len(names), 25):
+        try:
+            for page in _commons_api({"titles": "|".join("File:" + n for n in names[k:k + 25])}):
+                title = re.sub(r"^File:", "", str(page.get("title") or ""))
+                commons[title.lower()] = _from_commons(page)
+        except (OSError, ValueError, KeyError) as exc:
+            trouble = str(exc)[:80]
+    out: list[tuple[dict[str, Any] | None, str]] = []
+    for x in parsed:
+        if not x:
+            out.append((None, "받을 수 없는 사이트"))
             continue
-        out.append({"source": "NASA Image Library", "title": meta.get("title", ""), "url": thumb.replace("~thumb.", "~medium."), "page": f"https://images.nasa.gov/details/{meta.get('nasa_id', '')}",
-                    "mime": None, "width": None, "height": None, "license": "NASA (public domain)", "author": meta.get("photographer") or meta.get("center") or "NASA"})
-    return out
-
-
-def search_pexels(q: str, limit: int = 6) -> list[dict[str, Any]]:
-    key = _api_key("pexels")
-    if not key:
-        return []
-    data = _get_json("https://api.pexels.com/v1/search?" + urllib.parse.urlencode({"query": q, "per_page": str(limit), "orientation": "landscape"}), headers={"Authorization": key})
-    return [{"source": "Pexels", "title": r.get("alt") or "", "url": (r.get("src") or {}).get("large2x"), "page": r.get("url"), "mime": None,
-             "width": r.get("width"), "height": r.get("height"), "license": "Pexels License (free)", "author": r.get("photographer") or "", "stock": True}
-            for r in data.get("photos", []) if (r.get("src") or {}).get("large2x")]
-
-
-def search_pexels_video(q: str, limit: int = 6) -> list[dict[str, Any]]:
-    """기존 Pexels API 키가 있을 때만 짧은 무음 배경 클립 후보를 받는다."""
-    key = _api_key("pexels")
-    if not key:
-        return []
-    data = _get_json("https://api.pexels.com/v1/videos/search?" + urllib.parse.urlencode(
-        {"query": q, "per_page": str(limit), "orientation": "landscape", "size": "medium"}),
-        headers={"Authorization": key})
-    out = []
-    for item in data.get("videos", []):
-        files = [f for f in item.get("video_files") or [] if f.get("file_type") == "video/mp4"
-                 and f.get("link") and (f.get("width") or 0) >= 1280
-                 and (f.get("file_size") or 0) <= _MAX_VIDEO_BYTES]
-        if not files or not (2 <= (item.get("duration") or 0) <= 60):
-            continue
-        chosen = min(files, key=lambda f: (abs((f.get("width") or 1920) - 1920), f.get("file_size") or 0))
-        out.append({"source": "Pexels", "title": q, "url": chosen["link"], "page": item.get("url"),
-                    "mime": "video/mp4", "width": chosen.get("width"), "height": chosen.get("height"),
-                    "license": "Pexels License (free)", "author": (item.get("user") or {}).get("name") or "", "stock": True})
-    return out
-
-
-def search_pixabay(q: str, limit: int = 6) -> list[dict[str, Any]]:
-    key = _api_key("pixabay")
-    if not key:
-        return []
-    data = _get_json("https://pixabay.com/api/?" + urllib.parse.urlencode({"key": key, "q": q, "image_type": "photo", "per_page": str(limit), "safesearch": "true", "orientation": "horizontal"}))
-    return [{"source": "Pixabay", "title": r.get("tags") or "", "url": r.get("largeImageURL"), "page": r.get("pageURL"), "mime": None,
-             "width": r.get("imageWidth"), "height": r.get("imageHeight"), "license": "Pixabay License (free)", "author": r.get("user") or "", "stock": True}
-            for r in data.get("hits", []) if r.get("largeImageURL")]
-
-
-def _score(c: dict[str, Any], kind: str, q: str, context: str = "") -> float:
-    title = (c.get("match") or c.get("title") or "").lower()
-    w, h = c.get("width") or 0, c.get("height") or 0
-    s = 20.0 if c.get("trusted") else (2.0 if c.get("stock") else 0.0)  # 위키데이터가 가리키는 공식 이미지는 항상 먼저
-    words = [x for x in re.split(r"\W+", q.lower()) if len(x) > 1]
-    stem = re.sub(r"^file:|\.[a-z0-9]{2,4}$", "", title).strip()
-    stem_words = [x for x in re.split(r"[\W_]+", stem) if len(x) > 1]
-    s += sum(1.0 for x in words if x in stem_words)
-    if stem_words and words and set(words) <= set(stem_words):
-        s += 2.0                                   # 검색어 단어가 모두 들어 있음
-        s -= 0.6 * min(4, len(set(stem_words) - set(words)))  # 군더더기 단어(Office, 연도 등)는 감점
-    if stem and stem == " ".join(words):
-        s += 6.0                                   # 파일명이 검색어와 같음 (예: Windows 11 logo)
-    scene_words = {x for x in re.split(r"\W+", context.lower()) if len(x) > 2 and x not in _GENERIC}
-    s += min(2.0, 0.4 * len(scene_words.intersection(stem_words)))
-    if kind == "logo":
-        s += 2.0 if "logo" in title or "icon" in title else 0
-        s += 1.0 if (c.get("mime") or "").endswith(("svg+xml", "png")) else 0
-    else:
-        s += 1.5 if w >= 1200 else 0
-        s += 1.0 if w and h and 1.2 <= w / h <= 2.0 else 0
-        s -= 2.0 if "logo" in title else 0
-        if kind == "video":
-            s += 1.0 if 1280 <= w <= 1920 else 0
-            s -= min(3.0, max(0, (c.get("size") or 0) - 20 * 1024 * 1024) / (20 * 1024 * 1024))
-    if re.search(r"\b(map|flag|coat of arms|diagram)\b", title):
-        s -= 1.5
-    return s
-
-
-def _license_ok(c: dict[str, Any]) -> bool:
-    """편집·크롭 가능한 소재만 자동 선택한다. 라이선스가 불명확한 파일은 건너뛴다."""
-    license_name = str(c.get("license") or "").upper()
-    if c.get("stock") or c.get("source") in {"NASA Image Library", "Pexels", "Pixabay"}:
-        return True
-    if any(mark in license_name for mark in ("-NC", "-ND", "NONCOMMERCIAL", "NO DERIV")):
-        return False
-    if str(c.get("source") or "").startswith("Openverse"):
-        return license_name.split(" ", 1)[0] in {"CC0", "PDM", "BY", "BY-SA"}
-    return any(mark in license_name for mark in ("CC0", "CC BY", "CC-BY", "PUBLIC DOMAIN", "PDM"))
-
-
-_GENERIC = {"logo", "icon", "screenshot", "photo", "image", "picture", "closeup", "close", "up", "and", "the", "of", "for", "with", "modern", "new"}
-_BAD_WORDS = {"anti", "censored", "protest", "meme", "cartoon", "parody", "fanart", "wallpaper", "vandal"}
-
-
-def _relevant(title: str, kind: str, q: str) -> bool:
-    """점수와 별개의 하한선: 엉뚱한 결과(예: 'Corsair' 로고 검색 → 전투기 사진)는 아예 받지 않는다."""
-    t = (title or "").lower()
-    stem = re.sub(r"^file:|\.[a-z0-9]{2,4}$", "", t)
-    stem_words = set(x for x in re.split(r"[\W_]+", stem) if x)
-    if stem_words & _BAD_WORDS:
-        return False
-    core = [x for x in re.split(r"\W+", q.lower()) if len(x) > 1 and x not in _GENERIC]
-    if not core:
-        return True
-    hit = sum(1 for x in core if x in stem_words)
-    need = len(core) if len(core) <= 2 else -(-len(core) * 7 // 10)  # 3단어 이상은 70% 이상 일치
-    if kind == "logo":
-        return hit >= (1 if len(core) <= 2 else need) and any(k in t for k in ("logo", "icon", "symbol", "wordmark", "emblem"))
-    return hit >= need
-
-
-def _stock_ok(c: dict[str, Any], q: str) -> bool:
-    """스톡 사진 사이트는 자체 검색이 정확하다 — 설명(태그)에 검색어 핵심 단어가 하나라도 있으면 받는다."""
-    words = set(re.split(r"[\W_]+", (c.get("title") or "").lower()))
-    core = [x for x in re.split(r"\W+", q.lower()) if len(x) > 1 and x not in _GENERIC]
-    return not core or any(x in words for x in core)
-
-
-def _download(url: str, dest_stem: Path) -> Path:
-    host = urllib.parse.urlparse(url).hostname or ""
-    if not url.startswith("https://") or not any(host == d or host.endswith("." + d) for d in _ALLOWED_DOMAINS):
-        raise ValueError(f"허용되지 않은 이미지 주소입니다: {host}")
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "image/*"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        final_host = urllib.parse.urlparse(r.geturl()).hostname or ""
-        if not r.geturl().startswith("https://") or not any(final_host == d or final_host.endswith("." + d) for d in _ALLOWED_DOMAINS):
-            raise ValueError(f"허용되지 않은 리다이렉트 주소입니다: {final_host}")
-        ctype = (r.headers.get_content_type() or "").lower()
-        ext = _EXT.get(ctype)
-        if not ext:
-            raise ValueError(f"이미지가 아닌 응답입니다 ({ctype})")
-        data = r.read(_MAX_BYTES + 1)
-    if len(data) > _MAX_BYTES:
-        raise ValueError("이미지가 15MB 를 넘습니다.")
-    path = dest_stem.with_suffix(ext)
-    path.write_bytes(data)
-    return path
-
-
-def _download_video(url: str, dest_stem: Path) -> Path:
-    host = urllib.parse.urlparse(url).hostname or ""
-    allowed = lambda h: h == "pexels.com" or h.endswith(".pexels.com") or h == "wikimedia.org" or h.endswith(".wikimedia.org")
-    if not url.startswith("https://") or not allowed(host):
-        raise ValueError(f"허용되지 않은 영상 주소입니다: {host}")
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "video/mp4"})
-    with urllib.request.urlopen(req, timeout=45) as r:
-        final_host = urllib.parse.urlparse(r.geturl()).hostname or ""
-        if not r.geturl().startswith("https://") or not allowed(final_host):
-            raise ValueError(f"허용되지 않은 영상 리다이렉트입니다: {final_host}")
-        mime = r.headers.get_content_type().lower()
-        if mime not in {"video/mp4", "video/webm", "video/ogg", "application/octet-stream"}:
-            raise ValueError("지원하지 않는 영상 응답입니다.")
-        data = r.read(_MAX_VIDEO_BYTES + 1)
-    if len(data) > _MAX_VIDEO_BYTES:
-        raise ValueError("영상 크기 또는 형식이 올바르지 않습니다.")
-    path = dest_stem.with_suffix(".mp4")
-    if b"ftyp" in data[:32]:
-        path.write_bytes(data)
-        return path
-    if data.startswith(b"\x1a\x45\xdf\xa3"):
-        ext = ".webm"
-    elif data.startswith(b"OggS"):
-        ext = ".ogv"
-    else:
-        raise ValueError("영상 파일 시그니처가 올바르지 않습니다.")
-    original = dest_stem.with_suffix(ext)
-    try:
-        original.write_bytes(data)
-        proc = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-loglevel", "error", "-y", "-i", str(original),
-                               "-t", "12", "-vf", "scale=w='min(1920,iw)':h=-2", "-an", "-c:v", "libx264",
-                               "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", str(path)],
-                              capture_output=True, timeout=90, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if proc.returncode or not path.is_file() or path.stat().st_size == 0:
-            raise ValueError("Commons 영상 변환에 실패했습니다.")
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        path.unlink(missing_ok=True)
-        raise
-    finally:
-        original.unlink(missing_ok=True)
-    return path
-
-
-def _slug(s: str) -> str:
-    s = re.sub(r"[^0-9A-Za-z가-힣_-]+", "_", s).strip("_")
-    return (s or "asset")[:40]
-
-
-def _variants(q: str, kind: str) -> list[str]:
-    """검색어 후보: 원래 → 군더더기 단어를 뺀 것 → 앞 3단어 → 앞 2단어 (너무 구체적인 검색어가 실패하는 걸 막는다)."""
-    plain = re.sub(r"(?i)\b(logo|icon|screenshot|photo|image|picture)\b", " ", q)
-    words = plain.split()
-    tail = " logo" if kind == "logo" else ""
-    out = [q]
-    for n in ((len(words), 3, 2) if kind == "logo" else (len(words), 3)):  # 사진·스크린샷은 2단어까지 줄이면 뜻이 사라진다
-        if 1 <= n <= len(words):
-            out.append(" ".join(words[:n]) + tail)
-    seen: set[str] = set()
-    return [v.strip() for v in out if v.strip() and not (v.strip().lower() in seen or seen.add(v.strip().lower()))]
-
-
-def fetch(assets_dir: Path, requests_: list[dict[str, Any]], *, on_progress=None, failed: list[str] | None = None) -> dict[str, str]:
-    """[{id, q, kind}] → {id: "web/파일명"}. 못 찾은 id 는 빠지고 failed 에 검색어가 담긴다. 같은 검색어는 다시 받지 않는다."""
-    web = assets_dir / "web"
-    web.mkdir(parents=True, exist_ok=True)
-    credits_path = assets_dir / "credits.json"
-    try:
-        credits = json.loads(credits_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        credits = {}
-    out: dict[str, str] = {}
-    work = []
-    for req in requests_[:24]:
-        aid = _slug(str(req.get("id") or ""))
-        q0 = str(req.get("q") or "").strip()[:80]
-        kind = req.get("kind") if req.get("kind") in KINDS else "photo"
-        if aid and q0:
-            work.append((aid, q0, kind, str(req.get("context") or "")[:120]))
-
-    def candidates(item: tuple[str, str, str, str]) -> tuple[str, str, str, list[dict[str, Any]]]:
-        aid, q0, kind, context = item
-        cached = next((k for k, v in credits.items() if v.get("query") == q0 and v.get("kind") == kind
-                       and (kind == "logo" or not context or v.get("context") == context)
-                       and (web / k).is_file() and _license_ok(v)
-                       and _relevant(v.get("title", ""), kind, q0)), None)
-        if cached:
-            return aid, q0, kind, [{"cached": cached, "url": str((web / cached).resolve())}]
-        ranked: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for q in _variants(q0, kind):
-            searches = [search_pexels_video, search_commons_video] if kind == "video" else [search_commons]
-            if kind not in ("screenshot", "video"):
-                searches.insert(0, search_wikidata)
-            if kind not in ("logo", "video"):
-                searches.extend((search_openverse, search_pexels, search_pixabay))
-                if re.search(r"(?i)\b(nasa|space|moon|mars|apollo|rocket|satellite)\b", q):
-                    searches.append(search_nasa)
-            # 한 에셋의 출처는 동시에 조회하되 전체 작업은 최대 세 에셋만 실행한다.
-            with ThreadPoolExecutor(max_workers=3) as sources:
-                futures = [sources.submit(fn, q, kind) if fn in (search_commons, search_wikidata)
-                           else sources.submit(fn, q) for fn in searches]
-                for future in as_completed(futures):
-                    try:
-                        hits = future.result()
-                    except (OSError, ValueError, KeyError):
-                        continue
-                    for c in hits:
-                        url = str(c.get("url") or "")
-                        if url in seen or not _license_ok(c):
-                            continue
-                        if not (_stock_ok(c, q) if c.get("stock") else _relevant(c.get("match") or c.get("title", ""), kind, q)):
-                            continue
-                        seen.add(url)
-                        ranked.append({**c, "rank": _score(c, kind, q, context) - (0.5 if q != q0 else 0)})
-            if ranked:
-                break
-            time.sleep(0.3)
-        if kind == "video" and not ranked:
-            # 영상 API 키가 없거나 검색에 실패하면 같은 장면의 사진으로 대체한다.
-            for fn in (search_openverse, search_pexels, search_pixabay):
-                try:
-                    hits = fn(q0)
-                except (OSError, ValueError, KeyError):
+        site, name = x
+        try:
+            if site == "commons":
+                c = commons.get(name.lower())
+                if c is None and trouble:
+                    out.append((None, trouble))
                     continue
-                for c in hits:
-                    if _license_ok(c) and (_stock_ok(c, q0) if c.get("stock") else _relevant(c.get("title", ""), "photo", q0)):
-                        ranked.append({**c, "rank": _score(c, "photo", q0, context), "download_kind": "photo"})
-        ranked.sort(key=lambda c: -c["rank"])
-        return aid, q0, kind, ranked[:8]
-
-    # 검색 결과를 먼저 모은 뒤 중복 URL을 피해서 장면에 배정한다.
-    results: dict[str, tuple[str, str, list[dict[str, Any]]]] = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {pool.submit(candidates, item): item for item in work}
-        for future in as_completed(futures):
-            aid, q0, kind, ranked = future.result()
-            results[aid] = (q0, kind, ranked)
-
-    contexts = {aid: context for aid, _, _, context in work}
-    used_urls: set[str] = set()
-    selected: list[tuple[str, str, str, list[dict[str, Any]]]] = []
-    for aid, q0, kind, _ in work:
-        ranked = results[aid][2]
-        if ranked and ranked[0].get("cached"):
-            out[aid] = f"web/{ranked[0]['cached']}"
-            used_urls.add(ranked[0]["url"])
+            elif site == "nasa":
+                items = (_get_json("https://images-api.nasa.gov/search?" + urllib.parse.urlencode({"nasa_id": name})).get("collection") or {}).get("items", [])
+                c = _nasa_item(items[0]) if items else None
+            elif site == "openverse":
+                c = _from_openverse(_get_json(f"https://api.openverse.org/v1/images/{name}/"))
+            else:
+                r = _get_json("https://www.flickr.com/services/oembed/?" + urllib.parse.urlencode({"url": f"https://www.flickr.com/photos/{name}/", "format": "json", "maxwidth": 2048}))
+                c = {"site": "Flickr", "kind": "photo", "title": _plain(r.get("title")), "about": "", "date": "", "page": f"https://www.flickr.com/photos/{name}/", "author": _plain(r.get("author_name")),
+                     "license": _plain(r.get("license")).replace("Attribution-ShareAlike License", "CC BY-SA").replace("Attribution License", "CC BY").replace("Public Domain Dedication (CC0)", "CC0"),
+                     "license_url": r.get("license_url") or "", "w": r.get("width"), "h": r.get("height"), "urls": [_https(r["url"])]} if r.get("type") == "photo" and r.get("url") else None
+        except (OSError, ValueError, KeyError) as exc:
+            out.append((None, str(exc)[:80]))
             continue
-        ordered = [c for c in ranked if c["url"] not in used_urls] + [c for c in ranked if c["url"] in used_urls]
-        if ordered:
-            used_urls.add(ordered[0]["url"])
-        selected.append((aid, q0, kind, ordered[:4]))
-
-    def download(item: tuple[str, str, str, list[dict[str, Any]]]):
-        aid, q0, kind, ranked = item
-        for cand in ranked:
-            try:
-                download_kind = cand.get("download_kind") or kind
-                path = (_download_video if download_kind == "video" else _download)(cand["url"], web / _slug(f"{aid}_{q0}"))
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                continue
-            return aid, q0, kind, path, cand
-        return aid, q0, kind, None, None
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(download, item) for item in selected]
-        for n, future in enumerate(as_completed(futures)):
-            aid, q0, kind, path, cand = future.result()
-            if path and cand:
-                credits[path.name] = {"query": q0, "kind": kind, "context": contexts.get(aid, ""),
-                                      **{k: cand.get(k) for k in ("source", "title", "page", "license", "author")}}
-                out[aid] = f"web/{path.name}"
-            elif failed is not None:
-                failed.append(q0)
-            if on_progress:
-                on_progress(n, len(work), q0)
-    credits_path.write_text(json.dumps(credits, ensure_ascii=False, indent=1), encoding="utf-8")
+        out.append(screen(c))
     return out
+
+
+def screen(c: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
+    """이용 조건과 크기로 거른다."""
+    if not c:
+        return None, "없는 파일이거나 쓸 수 없는 형식"
+    if not license_ok(c["license"]):
+        return None, f"이용 조건: {c['license'] or '알 수 없음'}"
+    if c["kind"] == "photo" and c.get("w") and c.get("h") and (max(c["w"], c["h"]) < MIN_IMAGE[0] or min(c["w"], c["h"]) < MIN_IMAGE[1]):
+        return None, f"너무 작음 ({c['w']}x{c['h']})"
+    return c, ""
+
+
+def search(query: str, kind: str, limit: int = 6) -> list[dict[str, Any]]:
+    """자료 사이트에서 바로 찾기 (AI 웹 검색을 보태는 용도). 막힌 사이트는 건너뛴다."""
+    query = re.sub(r"[^\w\s.\-]", " ", query).strip()[:80]
+    if not query:
+        return []
+    out: list[dict[str, Any] | None] = []
+
+    def nasa() -> None:
+        data = _get_json("https://images-api.nasa.gov/search?" + urllib.parse.urlencode({"q": query, "media_type": "video" if kind == "video" else "image", "page_size": limit}))
+        out.extend(_nasa_item(x) for x in (data.get("collection") or {}).get("items", []))
+
+    def commons() -> None:
+        out.extend(_from_commons(p) for p in _commons_api({"generator": "search", "gsrnamespace": "6", "gsrlimit": str(limit), "gsrsearch": f"{query} filetype:{'video' if kind == 'video' else 'bitmap'}"}))
+
+    def openverse() -> None:
+        out.extend(_from_openverse(r) for r in _get_json("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({"q": query, "page_size": limit, "license_type": "commercial,modification", "mature": "false"})).get("results", []))
+
+    space = re.search(r"(?i)\b(nasa|apollo|space|moon|lunar|mars|rocket|saturn v|satellite|astronaut|shuttle|gemini)\b", query)
+    for fn in ([commons] + ([nasa] if space else []) + ([openverse] if kind != "video" else [])):
+        try:
+            fn()
+        except (OSError, ValueError, KeyError):
+            continue
+    return [c for c in (screen(x)[0] for x in out) if c]
+
+
+# ── 내려받기 ───────────────────────────────────────────────────────────
+
+def download_photo(c: dict[str, Any], stem: Path) -> dict[str, Any]:
+    """사진을 받아 진짜 그림인지 열어 보고, 화면에 맞는 크기의 JPG(투명하면 PNG)로 저장한다."""
+    error: Exception = ValueError("받을 주소가 없습니다.")
+    for url in c.get("urls") or _nasa_files(c):
+        try:
+            with Image.open(io.BytesIO(_read(url, MAX_IMAGE, 40))) as im:
+                if im.width * im.height > 120_000_000:
+                    raise ValueError("그림이 너무 큽니다.")
+                im = ImageOps.exif_transpose(im)
+                alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
+                im = im.convert("RGBA" if alpha else "RGB")
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            error = exc
+            if isinstance(exc, Blocked):
+                break
+            continue
+        if max(im.size) < MIN_IMAGE[0] or min(im.size) < MIN_IMAGE[1]:
+            error = ValueError(f"너무 작은 그림입니다 ({im.width}x{im.height}).")
+            continue
+        im.thumbnail((MAX_SIDE, MAX_SIDE))
+        path = stem.with_suffix(".png" if alpha else ".jpg")
+        im.save(path, **({} if alpha else {"quality": 92}))
+        return {"path": path, "w": im.width, "h": im.height}
+    raise ValueError(str(error)[:120])
+
+
+def probe_video(path: Path) -> dict[str, Any]:
+    out = subprocess.run([str(get_ffprobe_exe()), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
+                         capture_output=True, timeout=60, creationflags=no_window_creationflags()).stdout
+    data = json.loads(out or b"{}")
+    s = (data.get("streams") or [{}])[0]
+    sec = float((data.get("format") or {}).get("duration") or 0)
+    if not s.get("width") or sec <= 0.5:
+        raise ValueError("영상 파일이 아닙니다.")
+    return {"w": int(s["width"]), "h": int(s["height"]), "sec": sec}
+
+
+def download_video(c: dict[str, Any], stem: Path) -> dict[str, Any]:
+    """영상 원본을 받는다. 소리를 빼고 필요한 부분만 자르는 일은 cut_clip 이 한다."""
+    error: Exception = ValueError("받을 주소가 없습니다.")
+    for url in c.get("urls") or _nasa_files(c):
+        path = stem.with_suffix(".src")
+        try:
+            data = _read(url, MAX_VIDEO, 120)
+            if not (b"ftyp" in data[:32] or data.startswith((b"\x1a\x45\xdf\xa3", b"OggS"))):
+                raise ValueError("영상 파일이 아닙니다.")
+            path.write_bytes(data)
+            info = probe_video(path)
+            if info["h"] < MIN_VIDEO_H:
+                raise ValueError(f"화질이 낮습니다 ({info['w']}x{info['h']}).")
+            return {"path": path, **info}
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            path.unlink(missing_ok=True)
+            error = exc
+            if isinstance(exc, Blocked):
+                break
+    raise ValueError(str(error)[:120])
+
+
+def shots(path: Path, sec: float, most: int = 6) -> list[tuple[float, float]]:
+    """영상 안의 컷 (시작, 끝). 2초보다 짧은 컷은 빼고, 긴 컷 하나는 여러 토막으로 나눠 앞·중간·뒤를 다 보게 한다."""
+    look = min(sec, 900.0)
+    err = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-nostats", "-t", f"{look:.1f}", "-i", str(path), "-an", "-vf", "fps=10,scale=240:-2,select='gt(scene,0.3)',showinfo", "-f", "null", "-"],
+                         capture_output=True, timeout=240, creationflags=no_window_creationflags()).stderr.decode("utf-8", "replace")
+    cuts = [0.0, *(float(x) for x in re.findall(r"pts_time:([\d.]+)", err)), look]
+    found = [(a + 0.15 * (a > 0), b - 0.15) for a, b in zip(cuts, cuts[1:]) if b - a >= 2.0] or [(0.0, look)]
+    while len(found) < most:  # 가장 긴 토막부터 반으로
+        k = max(range(len(found)), key=lambda i: found[i][1] - found[i][0])
+        a, b = found[k]
+        if b - a < 8.0:
+            break
+        found[k:k + 1] = [(a, (a + b) / 2), ((a + b) / 2, b)]
+    if len(found) > most:
+        found = [found[round(i * (len(found) - 1) / (most - 1))] for i in range(most)]
+    return found
+
+
+def grab(path: Path, sec: float, width: int = 480) -> Image.Image:
+    out = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-loglevel", "error", "-ss", f"{sec:.2f}", "-i", str(path), "-frames:v", "1", "-vf", f"scale={width}:-2", "-f", "image2pipe", "-c:v", "png", "-"],
+                         capture_output=True, timeout=60, creationflags=no_window_creationflags()).stdout
+    try:
+        return Image.open(io.BytesIO(out)).convert("RGB")
+    except OSError:
+        return Image.new("RGB", (width, width * 9 // 16))
+
+
+def cut_clip(src: Path, dest: Path, start: float, length: float) -> dict[str, Any]:
+    """쓸 부분만 소리 없이 MP4 로. 남은 길이가 모자라면 1.6배까지 느리게 해서 채운다."""
+    total = probe_video(src)["sec"]
+    start = max(0.0, min(start, total - 1.0))
+    have = min(length, total - start)
+    slow = min(1.6, max(1.0, length / have))
+    proc = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{have:.2f}", "-i", str(src), "-an",
+                           "-vf", f"setpts={slow:.3f}*PTS,scale='min(1920,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)],
+                          capture_output=True, timeout=300, creationflags=no_window_creationflags())
+    if proc.returncode or not dest.is_file():
+        dest.unlink(missing_ok=True)
+        raise ValueError("영상을 자르지 못했습니다.")
+    return probe_video(dest)
+
+
+# ── 출처 ───────────────────────────────────────────────────────────────
+
+def read_credits(assets_dir: Path) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads((assets_dir / "credits.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def add_credit(assets_dir: Path, name: str, c: dict[str, Any]) -> None:
+    with _guard:
+        data = read_credits(assets_dir)
+        data[name] = {"source": c.get("site"), **{k: c.get(k) for k in ("title", "page", "license", "license_url", "author")}}
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        (assets_dir / "credits.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def credit_text(assets_dir: Path, files: list[str]) -> str:
+    """완성본에 실제로 쓴 외부 자료의 출처 글 (영상 설명란에 붙여 넣는 용도)."""
+    data, rows = read_credits(assets_dir), []
+    for f in dict.fromkeys(files):
+        c = data.get(Path(f).name) if f.startswith("web/") else None
+        if c:
+            rows.append(f"- {c.get('title') or f}\n  {c.get('author') or '작성자 미상'} / {c.get('license')} ({c.get('source')})\n  {c.get('page')}" + (f"\n  이용 조건: {c['license_url']}" if c.get("license_url") else ""))
+    if not rows:
+        return ""
+    return "이 영상에 쓴 외부 자료\n(크기와 구도를 바꿔 썼습니다. CC BY 자료는 아래 출처를 영상 설명란에 적어야 합니다.)\n\n" + "\n".join(rows) + "\n"

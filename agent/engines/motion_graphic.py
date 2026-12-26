@@ -11,6 +11,7 @@ docs/motion-graphic-spec.md 참고. 설계(AI)는 engines/motion_graphic_design.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -22,14 +23,17 @@ import threading
 import time
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from common.bin_manager import ensure_ffmpeg, get_ffmpeg_exe, get_ffprobe_exe, is_ffmpeg_ready
 from engines import motion_graphic_analyze as mga
+from engines import motion_graphic_assets as mgassets
 from common.subprocess_util import no_window_creationflags
 from engines import motion_graphic_ctx as mgx
+from engines import motion_graphic_speech as mgspeech
 
 TOOL_ID = "motion-graphic"
 NODE_VERSION = "24.22.1"
@@ -37,10 +41,13 @@ NODE_ZIP = f"node-v{NODE_VERSION}-win-x64.zip"
 NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/{NODE_ZIP}"
 NODE_ZIP_SHA256 = "d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5"
 
+MIN_FREE_BYTES = 2 * 1024 ** 3   # 설치에 필요한 여유 공간 (실제 약 0.7GB + 내려받는 동안의 임시 파일)
+
 TEMPLATE_DIR = Path(__file__).resolve().parent / "motion_graphic_core"
 _TEMPLATE_FILES = (
     "package.json", "package-lock.json", "render.mjs",
     "src/index.ts", "src/Root.tsx", "src/Main.tsx", "src/mg-core.js", "src/components/NodeTree.tsx",
+    "src/mg3-core.js", "src/mg3-icons.js", "fonts/Pretendard-Bold.otf", "fonts/Pretendard-Black.otf", "fonts/JetBrainsMono-Bold.ttf",
 )
 
 ProgressFn = Callable[[float, str, str], None]
@@ -124,6 +131,11 @@ def _node_env() -> dict[str, str]:
     return env
 
 
+def font_path(name: str) -> Path | None:
+    """엔진에 든 글꼴 파일 (목록에 있는 이름만)."""
+    return TEMPLATE_DIR / "fonts" / name if f"fonts/{name}" in _TEMPLATE_FILES else None
+
+
 def template_hash() -> str:
     h = hashlib.sha256()
     for rel in _TEMPLATE_FILES:
@@ -137,6 +149,13 @@ def _lock_hash() -> str:
 
 
 # ── 준비 상태 ──────────────────────────────────────────────────────────
+
+def _free_bytes() -> int:
+    path = runtime_root()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return shutil.disk_usage(path).free
+
 
 def readiness() -> dict[str, Any]:
     ready = _read_json(_ready_file(), {}) or {}
@@ -152,6 +171,7 @@ def readiness() -> dict[str, Any]:
         "ready": ffmpeg_ok and node_ok and core_ok and browser_ok,
         "node_version": NODE_VERSION,
         "runtime_dir": str(runtime_root()),
+        "disk_free_gb": round(_free_bytes() / 1024 ** 3, 1),
     }
 
 
@@ -279,6 +299,10 @@ def _ensure_browser(report: ProgressFn) -> None:
 def prepare(report: ProgressFn) -> None:
     root = runtime_root()
     root.mkdir(parents=True, exist_ok=True)
+    free = _free_bytes()
+    if free < MIN_FREE_BYTES:
+        raise RuntimeError(f"디스크 공간이 부족합니다. {root.drive} 드라이브에 2GB 이상 비워 주세요 "
+                           f"(지금 {free / 1024 ** 3:.1f}GB 남음).")
     report(3, "FFmpeg", "FFmpeg 확인 중…")
     ensure_ffmpeg(download_timeout_sec=900.0)
     ready = _read_json(_ready_file(), {}) or {}
@@ -405,10 +429,15 @@ def _ffprobe(video: Path) -> dict[str, Any]:
     if proc.returncode != 0:
         raise RuntimeError("ffprobe 로 영상을 읽지 못했습니다: " + proc.stderr.decode("utf-8", "replace")[-300:])
     data = json.loads(proc.stdout.decode("utf-8", "replace") or "{}")
-    vstream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    vstream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
     astream = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
-    if not vstream:
-        raise RuntimeError("영상 스트림이 없는 파일입니다.")
+    if not vstream and not astream:
+        raise RuntimeError("영상도 소리도 없는 파일입니다.")
+    if not vstream:  # 음원만: 화면은 도구가 새로 만든다
+        duration = float(data.get("format", {}).get("duration") or astream.get("duration") or 0)
+        if duration <= 0:
+            raise RuntimeError("음원 길이를 확인하지 못했습니다.")
+        return {"w": 1920, "h": 1080, "duration": duration, "has_audio": True, "acodec": astream.get("codec_name"), "src_fps": "30/1", "blank": True}
     w, h = int(vstream.get("width") or 0), int(vstream.get("height") or 0)
     rotation = 0
     for side in vstream.get("side_data_list") or []:
@@ -420,7 +449,19 @@ def _ffprobe(video: Path) -> dict[str, Any]:
     if duration <= 0:
         raise RuntimeError("영상 길이를 확인하지 못했습니다.")
     return {"w": w, "h": h, "duration": duration, "has_audio": bool(astream),
-            "acodec": (astream or {}).get("codec_name"), "src_fps": vstream.get("avg_frame_rate")}
+            "acodec": (astream or {}).get("codec_name"), "src_fps": vstream.get("avg_frame_rate"), "blank": False}
+
+
+def _blank_video(audio: Path, dest: Path, duration: float) -> None:
+    """음원 뒤에 깔 검은 1920x1080 30fps 화면. 미리보기와 내보내기가 촬영한 영상과 똑같이 다룬다."""
+    tmp = dest.with_name("base.tmp.mp4")
+    proc = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1920x1080:r=30", "-i", str(audio),
+                           "-map", "0:v", "-map", "1:a:0", "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "40", "-g", "60", "-pix_fmt", "yuv420p",
+                           "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(tmp)], capture_output=True, timeout=3600, creationflags=no_window_creationflags())
+    if proc.returncode != 0:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("음원으로 화면을 만들지 못했습니다: " + proc.stderr.decode("utf-8", "replace")[-300:])
+    os.replace(tmp, dest)
 
 
 def _audio_levels(video: Path) -> list[float]:
@@ -435,21 +476,23 @@ def _audio_levels(video: Path) -> list[float]:
     return mgx.frame_levels_db(proc.stdout, sr, mgx.FPS)
 
 
-def create_project(video_path: Path, srt_text: str, srt_name: str = "source.srt") -> str:
+def create_project(video_path: Path, srt_text: str | None, srt_name: str = "source.srt") -> str:
+    """srt_text 가 None 이면 음성을 인식해 자막을 만든다."""
     if not is_ffmpeg_ready():
-        raise RuntimeError("FFmpeg 가 준비되지 않았습니다. 「환경 준비」를 먼저 실행해 주세요.")
-    cues = mgx.parse_srt(srt_text)
-    if not cues:
+        raise RuntimeError("FFmpeg 가 준비되지 않았습니다. 설치가 끝난 뒤 다시 시도해 주세요.")
+    cues = mgx.parse_srt(srt_text) if srt_text is not None else None
+    if srt_text is not None and not cues:
         raise ValueError("SRT 에서 자막 줄을 찾지 못했습니다. 올바른 .srt 파일인지 확인해 주세요.")
     pid = datetime.now().strftime("mg_%Y%m%d_%H%M%S_") + secrets.token_hex(2)
     pdir = project_dir(pid)
     (pdir / "assets").mkdir(parents=True, exist_ok=True)
-    # 줄바꿈을 \n 하나로 맞춰 저장 (Windows 텍스트 모드가 \r\n 을 \r\r\n 으로 겹치지 않게)
-    clean = srt_text.replace("\r\n", "\n").replace("\r", "\n")
-    (pdir / "assets" / "source.srt").write_text(clean, encoding="utf-8", newline="\n")
+    if srt_text is not None:
+        # 줄바꿈을 \n 하나로 맞춰 저장 (Windows 텍스트 모드가 \r\n 을 \r\r\n 으로 겹치지 않게)
+        clean = srt_text.replace("\r\n", "\n").replace("\r", "\n")
+        (pdir / "assets" / "source.srt").write_text(clean, encoding="utf-8", newline="\n")
     _save_project(pid, {
         "id": pid, "created": datetime.now().isoformat(timespec="seconds"),
-        "video_path": str(video_path), "video_name": video_path.name, "srt_name": srt_name,
+        "video_path": str(video_path), "source_path": str(video_path), "video_name": video_path.name, "srt_name": srt_name if srt_text is not None else "",
         "phase": "preprocessing", "progress": 2.0, "message": "전처리 대기 중…",
     })
     _write_json(pdir / "blueprint.json", {"project_id": pid, "theme": None, "theme_locked": False, "revision": 0, "tracks": []})
@@ -458,7 +501,27 @@ def create_project(video_path: Path, srt_text: str, srt_name: str = "source.srt"
     return pid
 
 
-def _preprocess(pid: str, cues: list[mgx.Cue]) -> None:
+def _listen(pid: str, media: Path, cues: list[mgx.Cue] | None) -> tuple[list[mgx.Cue], list[list[Any]]]:
+    """(자막, 단어 시점). 자막이 있으면 단어 시점만 얻으려는 것이라, 오래 걸리는 PC 에서는 건너뛴다."""
+    if cues is not None and not mgspeech.is_fast():
+        return cues, []
+    try:
+        mgspeech.ensure(lambda f, m: _update_project(pid, progress=round(10 + 25 * f, 1), message=m))
+        _update_project(pid, progress=36.0, message="음성을 듣는 중…")
+        said = mgspeech.transcribe(media, project_dir(pid) / "speech", lambda f: _update_project(pid, progress=round(36 + 22 * f, 1), message=f"음성을 듣는 중… {f:.0%}"))
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError):
+        if cues is not None:  # 자막이 있으면 추정 시점으로도 만들 수 있다
+            return cues, []
+        raise
+    if cues is None:
+        cues = mgspeech.to_cues(said["words"])
+        if not cues:
+            raise RuntimeError("음성에서 말을 찾지 못했습니다. 말이 들리는 파일인지 확인하거나 SRT 자막을 함께 넣어 주세요.")
+        (project_dir(pid) / "assets" / "source.srt").write_text(mgspeech.to_srt(cues), encoding="utf-8", newline="\n")
+    return cues, said["words"]
+
+
+def _preprocess(pid: str, cues: list[mgx.Cue] | None) -> None:
     pdir = project_dir(pid)
     try:
         meta = load_project(pid)
@@ -467,17 +530,27 @@ def _preprocess(pid: str, cues: list[mgx.Cue]) -> None:
         probe = _ffprobe(video)
         fps = mga.parse_fps(probe["src_fps"])
         total = mga.to_frame(probe["duration"], fps)
+        if not probe["has_audio"] and cues is None:
+            raise RuntimeError("소리가 없는 영상입니다. SRT 자막을 함께 넣어 주세요.")
+        heard = cues is None
+        cues, words = _listen(pid, video, cues) if probe["has_audio"] else (cues, [])
+        if probe["blank"]:
+            _update_project(pid, progress=60.0, message="음원에 맞춰 1920x1080 화면을 만드는 중…")
+            base = pdir / "base.mp4"
+            _blank_video(video, base, probe["duration"])
+            video = base
 
-        _update_project(pid, progress=25.0, message="화면 움직임 분석 중 (정지 구간·화면 급변·로고 위치)…")
+        _update_project(pid, progress=64.0, message="화면 움직임 분석 중 (정지 구간·화면 급변·로고 위치)…")
         series = mga.measure_motion(get_ffmpeg_exe(), video, creationflags=no_window_creationflags())
         analysis = mga.analyze(cues, series, fps=fps, duration=probe["duration"])
-        analysis["width"], analysis["height"] = probe["w"], probe["h"]
+        analysis["width"], analysis["height"], analysis["blank"], analysis["heard"] = probe["w"], probe["h"], probe["blank"], heard
+        mgspeech.attach_words(analysis["subs"], words)
         _write_json(pdir / "analysis.json", analysis)
 
-        _update_project(pid, progress=70.0, message="오디오 파형 분석 중…")
+        _update_project(pid, progress=90.0, message="오디오 파형 분석 중…")
         levels = _audio_levels(video) if probe["has_audio"] else []
         _write_json(pdir / "waveform.json", {"fps": mgx.FPS, "levels": mgx.waveform_u8(levels)})
-        _update_project(pid, phase="ready", progress=100.0, message="전처리 완료", w=probe["w"], h=probe["h"],
+        _update_project(pid, phase="ready", progress=100.0, message="전처리 완료", video_path=str(video), blank=probe["blank"], heard=heard, w=probe["w"], h=probe["h"],
                         duration_sec=probe["duration"], total_frames=total, has_audio=probe["has_audio"],
                         acodec=probe["acodec"], src_fps=probe["src_fps"],
                         fps={"num": fps.numerator, "den": fps.denominator, "value": round(float(fps), 5)},
@@ -491,28 +564,67 @@ def _preprocess(pid: str, cues: list[mgx.Cue]) -> None:
 
 # ── 렌더 (Premotion = Remotion) ────────────────────────────────────────
 
+@contextmanager
+def awake():
+    """긴 작업 동안 PC 가 저절로 절전으로 들어가지 않게 한다 (화면은 꺼져도 된다). 끝나면 원래대로."""
+    def keep(flags: int) -> None:
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags))
+    keep(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    try:
+        yield
+    finally:
+        keep(0x80000000)
+
+
 _node_lock = threading.Lock()  # 렌더·썸네일 Node 작업은 한 번에 하나 (Chrome 다운로드/CPU 경합 방지)
 
 
+def _clear(folder: Path) -> None:
+    """방금 멈춘 브라우저가 파일을 놓을 때까지 잠깐 기다리며 지운다. 못 지우면 다음 작업이 시작할 때 지운다."""
+    for _ in range(10):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(0.3)
+
+
 def _node_job(cmd: str, job: dict[str, Any], workdir: Path, on_msg: Callable[[dict[str, Any]], None] | None = None,
-              cancel: threading.Event | None = None, timeout: float = 7200) -> None:
+              cancel: threading.Event | None = None, timeout: float = 900, procs: list[subprocess.Popen] | None = None) -> None:
+    """timeout: 이만큼 아무 소식이 없으면 멈춘 것으로 본다 (전체 시간이 아니다. 긴 영상은 느린 PC 에서 몇 시간도 걸린다).
+    procs: 돌고 있는 프로세스를 적어 둘 목록 (설계 작업이 자기 것만 멈출 수 있게)."""
     with _node_lock:
-        _node_job_locked(cmd, job, workdir, on_msg, cancel, timeout)
+        _node_job_locked(cmd, job, workdir, on_msg, cancel, timeout, _current_procs if procs is None and cancel is not None else procs)
 
 
 def _node_job_locked(cmd: str, job: dict[str, Any], workdir: Path, on_msg: Callable[[dict[str, Any]], None] | None,
-                     cancel: threading.Event | None, timeout: float) -> None:
+                     cancel: threading.Event | None, timeout: float, procs: list[subprocess.Popen] | None) -> None:
     job_path = workdir / f"{cmd}-job.json"
     _write_json(job_path, job)
-    proc = _popen([str(node_exe()), "render.mjs", cmd, str(job_path)], cwd=core_dir(), env=_node_env(),
+    # 임시 파일은 작업 폴더에 둔다. 중지하면 프로그램이 스스로 치우지 못해 (한 번에 수백 MB) 끝난 뒤 여기서 지운다
+    scratch = workdir / "tmp"
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True, exist_ok=True)
+    env = _node_env()
+    env["TEMP"] = env["TMP"] = str(scratch)
+    proc = _popen([str(node_exe()), "render.mjs", cmd, str(job_path)], cwd=core_dir(), env=env,
                   stderr=subprocess.STDOUT)
-    if cancel is not None:
-        _current_procs.append(proc)
+    if procs is not None:
+        procs.append(proc)
     errors: list[str] = []
-    deadline = time.monotonic() + timeout
+    heard, stuck, over = [time.monotonic()], [False], threading.Event()
+
+    def watch() -> None:
+        while not over.wait(min(5, timeout / 4)):
+            if time.monotonic() - heard[0] > timeout:
+                stuck[0] = True
+                proc.kill()
+                return
+    threading.Thread(target=watch, daemon=True).start()
     try:
         assert proc.stdout is not None
         for raw in proc.stdout:
+            heard[0] = time.monotonic()
             line = raw.decode("utf-8", "replace").strip()
             try:
                 msg = json.loads(line)
@@ -524,15 +636,21 @@ def _node_job_locked(cmd: str, job: dict[str, Any], workdir: Path, on_msg: Calla
                 errors.append(str(msg.get("message", ""))[:600])
             elif on_msg:
                 on_msg(msg)
-            if (cancel is not None and cancel.is_set()) or time.monotonic() > deadline:
+            if cancel is not None and cancel.is_set():
                 proc.kill()
                 break
         code = proc.wait()
     finally:
-        if proc in _current_procs:
-            _current_procs.remove(proc)
+        over.set()
+        if proc.stdout:
+            proc.stdout.close()
+        _clear(scratch)
+        if procs is not None and proc in procs:
+            procs.remove(proc)
     if cancel is not None and cancel.is_set():
         raise RuntimeError("사용자가 렌더를 취소했습니다.")
+    if stuck[0]:
+        raise RuntimeError(f"화면을 그리는 프로그램이 {timeout / 60:.0f}분 동안 응답하지 않아 멈췄습니다. 다시 시도해 주세요.")
     if code != 0:
         raise RuntimeError("Premotion 렌더 실패: " + (errors[-1] if errors else f"exit {code}"))
 
@@ -550,6 +668,11 @@ def render_status(job_id: str) -> dict[str, Any]:
     return dict(job)
 
 
+def running_render(pid: str) -> str | None:
+    """이 프로젝트를 지금 내보내고 있으면 그 작업 번호 (창을 닫았다 열어도 이어서 보여 주려고)."""
+    return next((j["job_id"] for j in list(_render_jobs.values()) if j["project_id"] == pid and j["phase"] == "running"), None)
+
+
 def cancel_render(job_id: str) -> bool:
     ev = _render_cancel.get(job_id)
     if ev is None:
@@ -563,15 +686,29 @@ def cancel_render(job_id: str) -> bool:
     return True
 
 
+def missing_space(pid: str, meta: dict[str, Any]) -> str:
+    """긴 영상을 한참 그린 뒤에 디스크가 차서 실패하지 않게 미리 본다. 모자라면 알려 줄 말, 넉넉하면 빈 글."""
+    try:
+        source = Path(meta["video_path"]).stat().st_size
+        free = shutil.disk_usage(project_dir(pid)).free
+    except OSError:
+        return ""
+    need = source * 1.2 + float(meta.get("duration_sec") or 0) * 4e6 + 1e9  # 원본 임시 사본 + 완성본과 그 사본(1초에 2MB 안팎) + 여유
+    return "" if free >= need else f"디스크 공간이 모자랍니다. 내보내기에 약 {need / 1e9:.1f}GB 가 필요한데 {free / 1e9:.1f}GB 남아 있습니다. 공간을 비운 뒤 다시 눌러 주세요."
+
+
 def start_render(pid: str, media_url: str) -> dict[str, Any]:
     """설계서(design.json)가 적용된 상태에서만 렌더한다 — 설계 없이 렌더 금지."""
     if not is_ready():
-        raise RuntimeError("모션그래픽 엔진이 준비되지 않았습니다. 「환경 준비」를 먼저 실행해 주세요.")
+        raise RuntimeError("모션그래픽 엔진 설치가 아직 끝나지 않았습니다. 설치가 끝난 뒤 다시 눌러 주세요.")
     design = _read_json(project_dir(pid) / "design.json")
     if not isinstance(design, dict) or not design.get("segments"):
-        raise RuntimeError("설계서가 없습니다. 먼저 「설계하기」를 실행하세요.")
+        raise RuntimeError("설계서가 없습니다. 먼저 「설계」를 실행하세요.")
     if not design.get("applied"):
-        raise RuntimeError("설계서를 아직 적용하지 않았습니다. 「설계대로 적용」으로 미리보기를 확인한 뒤 내보내세요.")
+        raise RuntimeError("설계서를 아직 적용하지 않았습니다. 「설계 적용」으로 미리보기를 확인한 뒤 내보내세요.")
+    short = missing_space(pid, load_project(pid))
+    if short:
+        raise RuntimeError(short)
     if not _render_lock.acquire(blocking=False):
         raise RuntimeError("다른 렌더가 진행 중입니다.")
     job_id = "r_" + secrets.token_hex(5)
@@ -598,6 +735,33 @@ def _duration(path: Path) -> float:
         return 0.0
 
 
+def _frame_count(path: Path) -> int:
+    proc = subprocess.run([str(get_ffprobe_exe()), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames", "-of", "default=nw=1:nk=1", str(path)],
+                          capture_output=True, timeout=60, creationflags=no_window_creationflags())
+    text = proc.stdout.decode().strip()
+    return int(text) if text.isdigit() else 0
+
+
+def _loudness(path: Path) -> tuple[float, float] | None:
+    """(평균, 최대) 음량 dB. 소리가 없으면 None."""
+    proc = subprocess.run([str(get_ffmpeg_exe()), "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0", "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                          capture_output=True, timeout=900, creationflags=no_window_creationflags())
+    text = proc.stderr.decode("utf-8", "replace")
+    found = [re.search(rf"{k}_volume: (-?[\d.]+) dB", text) for k in ("mean", "max")]
+    return (float(found[0].group(1)), float(found[1].group(1))) if all(found) else None
+
+
+def sound_warning(want: tuple[float, float] | None, got: tuple[float, float] | None) -> str:
+    """완성본의 소리가 원본과 다르면 그 사실을 알리는 말. 같으면 빈 글."""
+    if want is None:
+        return ""
+    if got is None:
+        return "완성된 영상에 소리가 없습니다. 원본 파일의 소리를 확인하고 다시 내보내 주세요."
+    if max(abs(a - b) for a, b in zip(want, got)) > 0.5:
+        return f"완성된 영상의 소리 크기가 원본과 다릅니다 (평균 {want[0]:.1f} → {got[0]:.1f}dB, 최대 {want[1]:.1f} → {got[1]:.1f}dB)."
+    return ""
+
+
 def _render_worker(job_id: str, pid: str, design: dict[str, Any], media_url: str) -> None:
     pdir = project_dir(pid)
     work = pdir / "render"
@@ -620,25 +784,32 @@ def _render_worker(job_id: str, pid: str, design: dict[str, Any], media_url: str
                 done = msg.get("frames") or 0
                 _set_job(job_id, progress=5 + pct * 0.9, message=f"렌더 중 {done:,} / {frames:,} 프레임")
 
-        _node_job("render", {"publicDir": str(pdir / "assets"), "out": str(tmp_out),
-                             "props": {"design": design, "mediaUrl": media_url, "startFrame": 0,
-                                       "durationInFrames": frames}},
-                  work, on_msg, _render_cancel[job_id])
-        _set_job(job_id, progress=96, message="결과 확인 중 (길이 비교)…")
-        want = float(meta.get("duration_sec") or 0)
+        with awake():
+            _node_job("render", {"publicDir": str(pdir / "assets"), "out": str(tmp_out),
+                                 "props": {"design": design, "mediaUrl": media_url, "startFrame": 0,
+                                           "durationInFrames": frames}},
+                      work, on_msg, _render_cancel[job_id])
+        _set_job(job_id, progress=96, message="결과 확인 중 (길이와 소리)…")
+        count = _frame_count(tmp_out)
+        if abs(count - frames) > 1:
+            raise RuntimeError(f"결과 길이가 설계와 다릅니다 (설계 {frames:,} 프레임, 결과 {count:,} 프레임).")
         got = _duration(tmp_out)
-        if want and abs(got - want) > 1.0:
-            raise RuntimeError(f"결과 길이가 원본과 다릅니다 (원본 {want:.2f}초, 결과 {got:.2f}초).")
+        warning = sound_warning(_loudness(Path(meta["video_path"])), _loudness(tmp_out)) if meta.get("has_audio", True) else ""
         output = pdir / "output.mp4"
         os.replace(tmp_out, output)
         final = output
         try:  # 작업 폴더에도 「<영상 이름>_모션그래픽_최종.mp4」 로 둔다
-            src = Path(meta["video_path"])
+            src = Path(meta.get("source_path") or meta["video_path"])
             final = src.with_name(f"{src.stem}_모션그래픽_최종.mp4")
             shutil.copyfile(output, final)
         except OSError:
             final = output
-        _set_job(job_id, phase="ready", progress=100.0, message="렌더 완료", output_path=str(final),
+        used = [e["asset"] for s in design["segments"] for e in s.get("elements") or [] if isinstance(e.get("asset"), str)]
+        credits = mgassets.credit_text(pdir / "assets", used)
+        sheet = final.with_name(f"{final.stem}_출처.txt")
+        if credits:
+            sheet.write_text(credits, encoding="utf-8-sig")  # 메모장에서 한글이 깨지지 않게
+        _set_job(job_id, phase="ready", progress=100.0, message=warning or "렌더 완료", warning=warning, output_path=str(final),
                  duration_sec=round(got, 2))
     except Exception as exc:  # noqa: BLE001
         _set_job(job_id, phase="failed", progress=0.0, message=str(exc)[:500])

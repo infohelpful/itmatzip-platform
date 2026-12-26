@@ -233,11 +233,10 @@ def _autosub_proofread(args: dict[str, Any]) -> dict[str, Any]:
 MG_API = "/api/tools/motion-graphic"
 MOTION_PROMPT_NAME = "itmatzip-MotionGraphic"
 MOTION_PROMPT_TEXT = (
-    "현재 열려 있는 ItMatZip 모션그래픽도구 프로젝트의 설계서를 다듬어 주세요. "
-    "1) motion_get_design 으로 설계서(구간: type FULL/OVERLAY/NONE, FULL 은 template·vars·beats, OVERLAY 는 beats 의 fx·target)와 "
-    "자막(번호·프레임·문장), 사용할 수 있는 템플릿·효과 목록을 읽으세요. "
-    "2) 고칠 구간만 motion_save_segment 로 저장하세요(구간 하나 단위, 같은 형식). 장면 연출·좌표 계산은 템플릿 코드가 하므로 "
-    "TSX/CSS 를 만들지 말고 template·vars·beats(자막 번호 또는 frame)만 바꿉니다. "
+    "현재 열려 있는 ItMatZip 모션그래픽도구 프로젝트의 장면을 다듬어 주세요. "
+    "1) motion_get_design 으로 장면 목록(source·idea·spec)과 자막, 장면 형식 설명(guide), 쓸 수 있는 자료(materials)를 읽으세요. "
+    "2) 고칠 장면만 spec 을 바꿔 motion_save_segment 로 저장하세요(장면 하나 단위). 시점은 프레임이 아니라 「자막번호:단어순서」로 적습니다. "
+    "자료는 materials 에 있는 id 만 쓰고, HTML·CSS·코드는 넣지 않습니다. 저장 결과의 issues 에 문제가 있으면 고쳐 다시 저장하세요. "
     "저장하면 브라우저 미리보기에 바로 반영되고, MP4 내보내기는 사용자가 화면에서 직접 누릅니다."
 )
 
@@ -256,16 +255,22 @@ def _mg_project(args: dict[str, Any]) -> str:
 
 def _motion_get_design(args: dict[str, Any]) -> dict[str, Any]:
     pid = _mg_project(args)
-    data = _request(f"{MG_API}/project/{urllib.parse.quote(pid)}?include=subs")
-    catalog = _request(f"{MG_API}/catalog")
+    base = f"{MG_API}/project/{urllib.parse.quote(pid)}"
+    data = _request(f"{base}?include=subs")
     subs = data.get("subs") or {}
-    return {
+    design = data.get("design") or {}
+    out = {
         "project_id": pid,
-        "design": data.get("design"),
         "subs": [[int(n), s.get("s"), s.get("t")] for n, s in sorted(subs.items(), key=lambda kv: int(kv[0]))],
-        "templates": [{"id": t["id"], "desc": t["desc"], "vars": t["max"], "slots": t["slots"]} for t in catalog.get("templates", [])],
-        "overlay_fx": catalog.get("overlay_fx"),
-        "styles": {k: v.get("label") for k, v in (catalog.get("styles") or {}).items()},
+    }
+    if design.get("version") != 3:
+        return {**out, "scenes": [], "note": "새 형식의 설계서가 없습니다. 웹 화면에서 참고 영상을 넣고 「설계」를 먼저 눌러 주세요."}
+    keep = ("id", "source", "idea", "reason", "start", "from", "durationInFrames", "subs", "wanted", "issues", "spec")
+    return {
+        **out, "revision": design.get("revision"), "subject": design.get("subject"),
+        "style": {k: v for k, v in (design.get("style") or {}).items() if k in ("summary", "palette", "motif", "subject", "motion", "patterns", "avoid")},
+        "scenes": [{k: g[k] for k in keep if g.get(k)} for g in design.get("segments") or []],
+        **_request(f"{base}/scene-guide"),
     }
 
 
@@ -278,24 +283,24 @@ def _motion_save_segment(args: dict[str, Any]) -> dict[str, Any]:
     if isinstance(seg, str):
         seg = json.loads(seg)
     if not isinstance(seg, dict):
-        raise ValueError("segment_json 은 구간 객체여야 합니다.")
+        raise ValueError("segment_json 은 장면 객체여야 합니다.")
     res = _request(f"{MG_API}/project/{urllib.parse.quote(pid)}/design/segment/{urllib.parse.quote(sid)}", "POST", {"segment": seg}, timeout=300)
     saved = next((x for x in res["design"]["segments"] if x["id"] == sid), None)
-    return {"saved": True, "revision": res["design"]["revision"], "segment": saved}
+    return {"saved": True, "revision": res["design"]["revision"], "issues": (saved or {}).get("issues") or [], "spec": (saved or {}).get("spec")}
 
 
 TOOLS = {
     "motion_get_design": {
-        "description": "열린 모션그래픽도구 프로젝트의 설계서(구간·템플릿·문구·비트·OVERLAY 효과)와 자막, 사용할 수 있는 템플릿·효과 목록을 가져옵니다. project_id 를 생략하면 웹에서 열린 프로젝트입니다.",
+        "description": "열린 모션그래픽도구 프로젝트의 장면 목록(소스·아이디어·spec)과 자막, 장면 형식 설명, 쓸 수 있는 자료를 가져옵니다. project_id 를 생략하면 웹에서 열린 프로젝트입니다.",
         "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "maxLength": 40}}, "additionalProperties": False},
         "run": _motion_get_design,
     },
     "motion_save_segment": {
-        "description": "설계서의 구간 하나를 고쳐 저장합니다 (type, template, vars, beats[{sub|frame, fx, target, zoom}]). 저장하면 미리보기에 바로 반영됩니다.",
+        "description": "장면 하나를 고쳐 저장합니다 (motion_get_design 의 spec 과 같은 형식: elements, camera, transition + 바꿀 때만 source, idea). 형식이 틀리면 이유를, 배치가 나쁘면 issues 를 돌려줍니다. 저장하면 미리보기에 바로 반영됩니다.",
         "inputSchema": {"type": "object", "properties": {
             "project_id": {"type": "string", "maxLength": 40},
             "segment_id": {"type": "string", "maxLength": 12},
-            "segment_json": {"description": "고친 구간 객체 또는 JSON 문자열", "anyOf": [{"type": "object"}, {"type": "string"}]},
+            "segment_json": {"description": "고친 장면 객체 또는 JSON 문자열", "anyOf": [{"type": "object"}, {"type": "string"}]},
         }, "required": ["segment_id", "segment_json"], "additionalProperties": False},
         "run": _motion_save_segment,
     },

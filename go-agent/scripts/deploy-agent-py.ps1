@@ -75,6 +75,14 @@ $files = @(
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_design.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_design.py" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_assets.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_assets.py" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_styles.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_styles.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_scene.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_scene.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_reference.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_reference.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_plan.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_plan.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_search.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_search.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_review.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_review.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_speech.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_speech.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_whisper.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_whisper.py" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_cutout.py"; Dst = Join-Path $AgentDst "engines\motion_graphic_cutout.py" },
     @{ Src = Join-Path $AgentSrc "routers\motion_graphic.py"; Dst = Join-Path $AgentDst "routers\motion_graphic.py" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\package.json"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\package.json" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\package-lock.json"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\package-lock.json" },
@@ -85,6 +93,12 @@ $files = @(
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\Root.tsx"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\Root.tsx" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\Main.tsx"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\Main.tsx" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\mg-core.js"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\mg-core.js" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\mg3-core.js"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\mg3-core.js" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\mg3-icons.js"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\mg3-icons.js" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\fonts\Pretendard-Bold.otf"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\fonts\Pretendard-Bold.otf" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\fonts\Pretendard-Black.otf"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\fonts\Pretendard-Black.otf" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\fonts\JetBrainsMono-Bold.ttf"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\fonts\JetBrainsMono-Bold.ttf" },
+    @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\fonts\LICENSE.txt"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\fonts\LICENSE.txt" },
     @{ Src = Join-Path $AgentSrc "engines\motion_graphic_core\src\components\NodeTree.tsx"; Dst = Join-Path $AgentDst "engines\motion_graphic_core\src\components\NodeTree.tsx" }
 )
 
